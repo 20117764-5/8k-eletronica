@@ -225,6 +225,9 @@ export default function DashboardLayout({
           <Link href="/dashboard/financeiro" className={navLinkClass('/dashboard/financeiro')}>
             <span className="text-lg">💰</span><span className="text-sm">Financeiro</span>
           </Link>
+          <Link href="/dashboard/consultar-valores-servico" className={navLinkClass('/dashboard/consultar-valores-servico')}>
+            <span className="text-lg">🏷️</span><span className="text-sm">Consultar valores de serviço</span>
+          </Link>
           <Link href="/dashboard/estoque" className={navLinkClass('/dashboard/estoque')}>
             <span className="text-lg">📦</span><span className="text-sm">Estoque</span>
           </Link>
