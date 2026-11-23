@@ -108,6 +108,7 @@ function isDespesaDeEstoque(categoria?: string | null) {
 function FinanceiroForm() {
   const [editando, setEditando] = useState<LancamentoEditavel | null>(null);
   const [avisoEdicao, setAvisoEdicao] = useState('');
+  const [excluindoLancamento, setExcluindoLancamento] = useState<string | null>(null);
   const [isReceitaModalOpen, setIsReceitaModalOpen] = useState(false);
   const [erroFinanceiro, setErroFinanceiro] = useState('');
   const [mesAtual, setMesAtual] = useState(new Date());
@@ -294,6 +295,39 @@ function FinanceiroForm() {
       alert('Erro ao registrar a despesa. Se esta é a primeira despesa parcelada, execute o arquivo ativar-despesas-parceladas.sql no Supabase e tente novamente.');
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handleExcluirLancamento = async (lancamento: LancamentoEditavel) => {
+    const ehReceita = lancamento.tabela === 'receitas_manuais';
+    const tipo = ehReceita ? 'receita' : 'despesa';
+    const chave = `${lancamento.tabela}-${lancamento.id}`;
+    const parcela = !ehReceita && (lancamento.total_parcelas || 1) > 1
+      ? ` (parcela ${lancamento.numero_parcela || 1} de ${lancamento.total_parcelas})`
+      : '';
+
+    if (!window.confirm(`Excluir definitivamente esta ${tipo}${parcela}?\n\n${lancamento.descricao}\nR$ ${lancamento.valor.toFixed(2)}\n\nEsta ação não pode ser desfeita.`)) {
+      return;
+    }
+
+    setExcluindoLancamento(chave);
+    try {
+      const { data, error } = await supabase
+        .from(lancamento.tabela)
+        .delete()
+        .eq('id', lancamento.id)
+        .select('id');
+
+      if (error) throw error;
+      if (!data?.length) throw new Error('Lançamento não encontrado para exclusão.');
+
+      setAvisoEdicao(`${ehReceita ? 'Receita' : 'Despesa'} excluída. Os totais e o extrato foram recalculados.`);
+      await fetchFinanceiro();
+    } catch (error) {
+      console.error(`Erro ao excluir ${tipo}:`, error);
+      alert(`Não foi possível excluir a ${tipo}. Execute o arquivo ativar-exclusao-financeiro.sql no Supabase e tente novamente.`);
+    } finally {
+      setExcluindoLancamento(null);
     }
   };
 
@@ -574,7 +608,12 @@ function FinanceiroForm() {
                       {t.tipo === 'ENTRADA' ? '+' : '-'} R$ {t.valor.toFixed(2)}
                     </td>
                     <td className="px-6 py-4 text-right">
-                      {t.editavel ? <button type="button" onClick={() => { setAvisoEdicao(''); setEditando(t.editavel!); }} aria-label={`Editar ${t.descricao}`} className="rounded-lg bg-[#e0f7ff] px-4 py-2 text-xs font-bold text-[#0a6787] hover:bg-[#0a6787] hover:text-white">Editar</button> : <span className="text-xs text-gray-500">Via O.S.</span>}
+                      {t.editavel ? (
+                        <div className="flex justify-end gap-2">
+                          <button type="button" disabled={excluindoLancamento === `${t.editavel.tabela}-${t.editavel.id}`} onClick={() => { setAvisoEdicao(''); setEditando(t.editavel!); }} aria-label={`Editar ${t.descricao}`} className="rounded-lg bg-[#e0f7ff] px-4 py-2 text-xs font-bold text-[#0a6787] hover:bg-[#0a6787] hover:text-white disabled:cursor-not-allowed disabled:opacity-50">Editar</button>
+                          <button type="button" disabled={excluindoLancamento === `${t.editavel.tabela}-${t.editavel.id}`} onClick={() => handleExcluirLancamento(t.editavel!)} aria-label={`Excluir ${t.descricao}`} className="rounded-lg bg-red-50 px-4 py-2 text-xs font-bold text-red-600 hover:bg-red-600 hover:text-white disabled:cursor-not-allowed disabled:opacity-50">{excluindoLancamento === `${t.editavel.tabela}-${t.editavel.id}` ? 'Excluindo...' : 'Excluir'}</button>
+                        </div>
+                      ) : <span className="text-xs text-gray-500">Via O.S.</span>}
                     </td>
                   </tr>
                 ))

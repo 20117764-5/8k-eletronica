@@ -4,6 +4,7 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
+import LembretesPagamentos from '@/components/LembretesPagamentos';
 
 export default function DashboardLayout({
   children,
@@ -247,6 +248,7 @@ export default function DashboardLayout({
           {children}
         </div>
       </main>
+      <LembretesPagamentos />
     </div>
   );
 }
