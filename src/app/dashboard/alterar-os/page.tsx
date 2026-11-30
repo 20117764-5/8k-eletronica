@@ -132,6 +132,7 @@ function AlterarOsForm() {
   const [cliente, setCliente] = useState<ClienteData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [dataHoraFormatada, setDataHoraFormatada] = useState('');
   const [fotoUploadToken, setFotoUploadToken] = useState('');
 
@@ -253,6 +254,36 @@ function AlterarOsForm() {
       alert("Ocorreu um erro ao guardar as alterações.");
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handleExcluirOs = async () => {
+    if (!osData) return;
+    const numeroOs = String(osData.id).padStart(5, '0');
+
+    if (!window.confirm(`Excluir permanentemente a O.S. Nº ${numeroOs}?\n\nSe ela for a última O.S. criada, o número será reutilizado na próxima abertura. Se houver uma O.S. posterior, a numeração seguirá normalmente.\n\nEsta ação não pode ser desfeita.`)) {
+      return;
+    }
+
+    setIsDeleting(true);
+    try {
+      const { data, error } = await supabase
+        .rpc('excluir_ordem_servico', { p_os_id: osData.id });
+
+      if (error) throw error;
+
+      const resultado = Array.isArray(data) ? data[0] : data;
+      const numeroReutilizado = Boolean(resultado?.numero_reutilizado);
+      const proximaOs = resultado?.proxima_os ? String(resultado.proxima_os).padStart(5, '0') : '';
+      alert(numeroReutilizado
+        ? `O.S. Nº ${numeroOs} excluída. Como era a última da sequência, a próxima O.S. será a Nº ${proximaOs}.`
+        : `O.S. Nº ${numeroOs} excluída. Como existem O.S. posteriores, a sequência continuará normalmente.`);
+      router.push('/dashboard');
+    } catch (error) {
+      console.error('Erro ao excluir O.S.:', error);
+      alert('Não foi possível excluir esta O.S. Se ainda não ativou a exclusão, execute o arquivo ativar-exclusao-os.sql no Supabase. O sistema também não permite apagar uma O.S. que possua registros vinculados obrigatórios.');
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -469,7 +500,8 @@ function AlterarOsForm() {
           </div>
         </div>
 
-        <div className="flex justify-end gap-3 pt-8 mt-4 border-t border-[#e0f1f7]">
+        <div className="flex flex-col justify-end gap-3 pt-8 mt-4 border-t border-[#e0f1f7] md:flex-row md:items-center">
+          <div className="flex flex-wrap gap-3 md:mr-auto">
           {/* BOTÃO PARA REIMPRIMIR A O.S. (Avisa para salvar primeiro se houver edição) */}
           <button 
             type="button" 
@@ -477,10 +509,14 @@ function AlterarOsForm() {
               alert("Dica: Se alteraste dados do cliente ou aparelho, guarda as alterações primeiro para que elas saiam na impressão!");
               void gerarPdfOS(osData, cliente);
             }}
-            className="px-6 py-3 bg-[#f0f9ff] text-[#0a6787] border border-[#a3d8e8] font-bold rounded-xl hover:bg-[#e0f7ff] transition-all text-sm flex items-center gap-2 mr-auto"
+            className="px-6 py-3 bg-[#f0f9ff] text-[#0a6787] border border-[#a3d8e8] font-bold rounded-xl hover:bg-[#e0f7ff] transition-all text-sm flex items-center gap-2"
           >
             <span>🖨️</span> Reimprimir Via
           </button>
+          <button type="button" disabled={isSubmitting || isDeleting} onClick={handleExcluirOs} className="px-6 py-3 bg-red-50 text-red-700 border border-red-200 font-bold rounded-xl hover:bg-red-600 hover:text-white transition-all text-sm flex items-center gap-2 disabled:cursor-not-allowed disabled:opacity-50">
+            <span>{isDeleting ? '⏳' : '🗑️'}</span> {isDeleting ? 'Excluindo O.S...' : 'Excluir O.S.'}
+          </button>
+          </div>
 
           <Link href="/dashboard" className="px-6 py-3 bg-white text-[#73a8bd] border border-[#e0f1f7] font-bold rounded-xl hover:bg-[#f0f9ff] transition-all text-sm">
             Cancelar

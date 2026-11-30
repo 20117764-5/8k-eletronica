@@ -80,6 +80,7 @@ const TIPOS_APARELHO_OS = [
 ];
 
 const DADOS_CELULAR_MARKER = '[DADOS DO CELULAR]';
+const OS_EM_BRANCO_COLETA_MARKER = '[O.S. EM BRANCO PARA COLETA]';
 
 const SINTOMAS_CELULAR = [
   'Não liga',
@@ -165,6 +166,10 @@ function separarObservacoesCelular(observacoes?: string | null) {
     observacoesGerais: texto.slice(0, index).trim(),
     dadosCelular: texto.slice(index).replace(DADOS_CELULAR_MARKER, '').trim(),
   };
+}
+
+function isOsEmBrancoParaColeta(osData: Pick<OSData, 'observacoes'>) {
+  return (osData.observacoes || '').includes(OS_EM_BRANCO_COLETA_MARKER);
 }
 
 function montarObservacoesComDadosCelular(observacoes: string, formData: FormData) {
@@ -393,7 +398,7 @@ function DadosOsForm() {
     const valorSeguroStr = formData.get('valor_seguro') as string;
     const valorSeguroTratado = valorSeguroStr ? parseFloat(valorSeguroStr.replace(',', '.')) : 0;
     const tipoAparelho = getFormString(formData, 'aparelho_tipo');
-    const dataEntradaLocal = getFormString(formData, 'data_entrada');
+    const dataEntradaLocal = getFormString(formData, 'data_entrada') || new Date().toISOString().slice(0, 16);
     const observacoesFormulario = getFormString(formData, 'observacoes');
     const observacoesTratadas = modoCelular || isTipoCelular(tipoAparelho)
       ? montarObservacoesComDadosCelular(observacoesFormulario, formData)
@@ -447,6 +452,66 @@ function DadosOsForm() {
       whatsappPopup?.close();
       console.error("Erro ao salvar O.S.:", error);
       alert("Ocorreu um erro ao gravar a O.S. Verifique o console.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleGerarOsEmBranco = async () => {
+    if (!cliente) {
+      alert('Nenhum cliente vinculado a esta O.S.! Volte e selecione um cliente.');
+      return;
+    }
+
+    if (!window.confirm('Gerar uma O.S. em branco para preenchimento manual durante a coleta?\n\nA O.S. será salva no sistema com campos temporários e poderá ser completada depois em Alterar O.S.')) {
+      return;
+    }
+
+    setIsSubmitting(true);
+    const pdfPopup = abrirJanelaImpressaoOS();
+    const dataEntradaLocal = dataHoraAtual || new Date().toISOString().slice(0, 16);
+    const novaOsEmBranco = {
+      cliente_id: cliente.id,
+      data_entrada: dataLocalParaIso(dataEntradaLocal),
+      aparelho_tipo: 'Pendente de preenchimento',
+      marca: 'Pendente de preenchimento',
+      modelo: null,
+      serial_imei: null,
+      valor_seguro: 0,
+      defeito_reclamacao: 'Pendente de preenchimento na coleta externa.',
+      acessorios_deixados: null,
+      observacoes: `${OS_EM_BRANCO_COLETA_MARKER}\nEmitida para coleta externa. Completar os dados após o recebimento do aparelho.`,
+      tecnico_resp: null,
+      prioridade: 'Normal',
+      status: 'Aguardando avaliação do técnico',
+    };
+
+    try {
+      const { data, error } = await supabase
+        .from('ordens_servico')
+        .insert([novaOsEmBranco])
+        .select()
+        .single();
+
+      if (error) throw error;
+      const osCriada = data as OSData;
+
+      try {
+        await gerarPdfOS(osCriada, cliente, pdfPopup);
+      } catch (pdfError) {
+        pdfPopup?.close();
+        console.error('Não foi possível abrir o PDF da O.S. em branco:', pdfError);
+        alert(`O.S. Nº ${osCriada.id} criada, mas o PDF não abriu automaticamente. Libere pop-ups e reimprima pela tela de Alterar O.S.`);
+        router.push(`/dashboard/alterar-os?id=${osCriada.id}`);
+        return;
+      }
+
+      alert(`O.S. Nº ${osCriada.id} criada em branco e enviada para impressão. Depois da coleta, complete os dados em Alterar O.S.`);
+      router.push('/dashboard');
+    } catch (error) {
+      pdfPopup?.close();
+      console.error('Erro ao criar O.S. em branco:', error);
+      alert('Não foi possível criar a O.S. em branco. Verifique a conexão e tente novamente.');
     } finally {
       setIsSubmitting(false);
     }
@@ -742,6 +807,11 @@ function DadosOsForm() {
         </div>
 
         <div className="flex justify-end gap-3 pt-8 mt-4 border-t border-[#e0f1f7]">
+          <div className="mr-auto max-w-md rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+            <p className="font-black">Vai buscar o aparelho na casa do cliente?</p>
+            <p className="mt-1">Gere uma O.S. em branco, preencha a ficha à caneta e complete os dados no sistema depois.</p>
+            <button type="button" disabled={isSubmitting || !cliente} onClick={handleGerarOsEmBranco} className="mt-3 rounded-xl bg-amber-500 px-4 py-2.5 font-black text-white shadow-sm transition hover:bg-amber-600 disabled:cursor-not-allowed disabled:opacity-50">📝 Gerar O.S. em branco para coleta</button>
+          </div>
           <Link href="/dashboard/nova-os" className="px-6 py-3 bg-white text-[#73a8bd] border border-[#e0f1f7] font-bold rounded-xl hover:bg-[#f0f9ff] transition-all text-sm">
             Cancelar
           </Link>
@@ -769,6 +839,7 @@ async function gerarPdfOS(osData: OSData, cliente: ClienteData, janelaImpressao?
   const dataFormatada = dataEntrada.toLocaleDateString('pt-BR');
   const horaFormatada = dataEntrada.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
   const observacoesSeparadas = separarObservacoesCelular(osData.observacoes);
+  const osEmBranco = isOsEmBrancoParaColeta(osData);
   const isOsCelular = isTipoCelular(osData.aparelho_tipo) || Boolean(observacoesSeparadas.dadosCelular);
   const avariasCelularImage = isOsCelular ? await getPdfCellAvariasImage() : null;
 
@@ -811,23 +882,23 @@ async function gerarPdfOS(osData: OSData, cliente: ClienteData, janelaImpressao?
           widths: ['*', '*', '*', 100],
           body: [
             [
-              { text: `APARELHO: ${osData.aparelho_tipo.toUpperCase()}` },
-              { text: `MARCA: ${osData.marca.toUpperCase()}` },
-              { text: `MODELO: ${osData.modelo || ''}` },
-              { text: `SERIAL: ${osData.serial_imei || ''}` }
+              { text: `APARELHO: ${osEmBranco ? '' : osData.aparelho_tipo.toUpperCase()}` },
+              { text: `MARCA: ${osEmBranco ? '' : osData.marca.toUpperCase()}` },
+              { text: `MODELO: ${osEmBranco ? '' : osData.modelo || ''}` },
+              { text: `SERIAL: ${osEmBranco ? '' : osData.serial_imei || ''}` }
             ],
             [
-              { text: `DEFEITO / RECLAMAÇÃO:\n${osData.defeito_reclamacao}`, colSpan: 4, margin: [0, 2, 0, 5], bold: true },
+              { text: `DEFEITO / RECLAMAÇÃO:\n${osEmBranco ? '' : osData.defeito_reclamacao}`, colSpan: 4, margin: [0, 2, 0, 5], bold: true },
               {}, {}, {}
             ],
             [
-              { text: `ACESSÓRIOS:\n${osData.acessorios_deixados || 'Nenhum'}`, colSpan: 2, margin: [0, 2, 0, 5] },
+              { text: `ACESSÓRIOS:\n${osEmBranco ? '' : osData.acessorios_deixados || 'Nenhum'}`, colSpan: 2, margin: [0, 2, 0, 5] },
               {},
-              { text: `OBSERVAÇÕES:\n${observacoesSeparadas.observacoesGerais || ''}`, colSpan: 2, margin: [0, 2, 0, 5] },
+              { text: `OBSERVAÇÕES:\n${osEmBranco ? '' : observacoesSeparadas.observacoesGerais || ''}`, colSpan: 2, margin: [0, 2, 0, 5] },
               {}
             ],
             [
-              { text: `VALOR DO SEGURO: R$ ${osData.valor_seguro.toFixed(2)}`, colSpan: 4, alignment: 'right' },
+              { text: `VALOR DO SEGURO: ${osEmBranco ? '' : `R$ ${osData.valor_seguro.toFixed(2)}`}`, colSpan: 4, alignment: 'right' },
               {}, {}, {}
             ]
           ]
