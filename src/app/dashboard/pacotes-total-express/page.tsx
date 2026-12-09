@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState, type SVGProps } from 'react';
 import { supabase } from '@/lib/supabase';
 import { PARCEIROS_TOTAL_EXPRESS, type ParceiroTotalExpress } from '@/data/totalExpressParceiros';
+import LeitorEtiquetaCelularModal from '@/components/LeitorEtiquetaCelularModal';
 
 const STATUS_PACOTE = [
   'Recebido no ponto',
@@ -40,7 +41,7 @@ type PacoteForm = {
   observacoes: string;
 };
 
-type IconeNome = 'pacote' | 'mais' | 'calendario' | 'dinheiro' | 'relogio' | 'lupa' | 'editar' | 'lixeira' | 'check' | 'download' | 'seta-esquerda' | 'seta-direita' | 'fechar';
+type IconeNome = 'pacote' | 'mais' | 'calendario' | 'dinheiro' | 'relogio' | 'lupa' | 'editar' | 'lixeira' | 'check' | 'download' | 'seta-esquerda' | 'seta-direita' | 'fechar' | 'camera';
 
 function Icone({ nome, className = 'h-5 w-5' }: { nome: IconeNome; className?: string }) {
   const atributos: SVGProps<SVGSVGElement> = {
@@ -64,6 +65,7 @@ function Icone({ nome, className = 'h-5 w-5' }: { nome: IconeNome; className?: s
   if (nome === 'lixeira') return <svg {...atributos}><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v5M14 11v5" /></svg>;
   if (nome === 'check') return <svg {...atributos}><path d="m5 12 4 4L19 6" /></svg>;
   if (nome === 'download') return <svg {...atributos}><path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M5 21h14" /></svg>;
+  if (nome === 'camera') return <svg {...atributos}><path d="M4 7h3l1.5-2h7L17 7h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z" /><circle cx="12" cy="13" r="3.5" /></svg>;
   if (nome === 'seta-esquerda') return <svg {...atributos}><path d="m15 18-6-6 6-6" /></svg>;
   if (nome === 'seta-direita') return <svg {...atributos}><path d="m9 18 6-6-6-6" /></svg>;
   return <svg {...atributos}><path d="m6 6 12 12M18 6 6 18" /></svg>;
@@ -172,6 +174,7 @@ export default function PacotesTotalExpressPage() {
   const [filtroParceiro, setFiltroParceiro] = useState<FiltroParceiro>('Todos');
   const [filtroStatus, setFiltroStatus] = useState<FiltroStatus>('Todos');
   const [modalAberto, setModalAberto] = useState(false);
+  const [leitorCelularAberto, setLeitorCelularAberto] = useState(false);
   const [pacoteEditando, setPacoteEditando] = useState<Pacote | null>(null);
   const [form, setForm] = useState<PacoteForm>(criarFormulario);
   const [salvando, setSalvando] = useState(false);
@@ -282,6 +285,12 @@ export default function PacotesTotalExpressPage() {
   function atualizarForm<K extends keyof PacoteForm>(campo: K, valor: PacoteForm[K]) {
     setForm((anterior) => ({ ...anterior, [campo]: valor }));
   }
+
+  const receberCodigoDoCelular = useCallback((codigo: string) => {
+    setForm((anterior) => ({ ...anterior, codigo_rastreio: codigo.trim().toUpperCase() }));
+    setLeitorCelularAberto(false);
+    setErro('');
+  }, []);
 
   async function salvarPacote(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -560,7 +569,7 @@ export default function PacotesTotalExpressPage() {
             <button type="button" onClick={fecharModal} aria-label="Fechar cadastro" className="rounded-lg p-2 text-[#58727d] transition-colors hover:bg-[#eaf7fb] hover:text-[#0a6787] focus:outline-none focus:ring-4 focus:ring-sky-100"><Icone nome="fechar" className="h-5 w-5" /></button>
           </div>
           <div className="grid gap-5 p-6 md:grid-cols-2">
-            <label className="md:col-span-2"><span className="text-sm font-black text-[#214450]">Código de rastreio *</span><input required autoFocus value={form.codigo_rastreio} onChange={(event) => atualizarForm('codigo_rastreio', event.target.value)} placeholder="Bipe ou digite o código da etiqueta" className="mt-2 h-11 w-full rounded-xl border border-[#cfe4eb] px-3 font-bold uppercase text-[#173a46] outline-none focus:border-[#0a6787] focus:ring-4 focus:ring-sky-100" /></label>
+            <label className="md:col-span-2"><span className="text-sm font-black text-[#214450]">Código de rastreio *</span><div className="mt-2 flex flex-col gap-2 sm:flex-row"><input required autoFocus value={form.codigo_rastreio} onChange={(event) => atualizarForm('codigo_rastreio', event.target.value)} placeholder="Bipe ou digite o código da etiqueta" className="h-11 min-w-0 flex-1 rounded-xl border border-[#cfe4eb] px-3 font-bold uppercase text-[#173a46] outline-none focus:border-[#0a6787] focus:ring-4 focus:ring-sky-100" /><button type="button" onClick={() => setLeitorCelularAberto(true)} className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl border border-[#0a6787] px-4 text-sm font-black text-[#0a6787] transition-colors hover:bg-[#eaf7fb] focus:outline-none focus:ring-4 focus:ring-sky-100"><Icone nome="camera" className="h-4 w-4" />Ler pelo celular</button></div><span className="mt-2 block text-xs font-medium text-[#58727d]">Abra o QR Code no computador, leia com o celular e use a câmera para capturar a etiqueta.</span></label>
             <label><span className="text-sm font-black text-[#214450]">Parceiro *</span><select value={form.parceiro} onChange={(event) => atualizarForm('parceiro', event.target.value as ParceiroTotalExpress)} className="mt-2 h-11 w-full rounded-xl border border-[#cfe4eb] bg-white px-3 font-medium text-[#173a46] outline-none focus:border-[#0a6787] focus:ring-4 focus:ring-sky-100">{PARCEIROS_TOTAL_EXPRESS.map((parceiro) => <option key={parceiro} value={parceiro}>{parceiro}</option>)}</select></label>
             <label><span className="text-sm font-black text-[#214450]">Data e hora da bipagem *</span><input type="datetime-local" required value={form.data_bipagem} onChange={(event) => atualizarForm('data_bipagem', event.target.value)} className="mt-2 h-11 w-full rounded-xl border border-[#cfe4eb] px-3 font-medium text-[#173a46] outline-none focus:border-[#0a6787] focus:ring-4 focus:ring-sky-100" /></label>
             {form.parceiro === 'Outro parceiro' && <label className="md:col-span-2"><span className="text-sm font-black text-[#214450]">Nome do parceiro *</span><input required value={form.parceiro_outro} onChange={(event) => atualizarForm('parceiro_outro', event.target.value)} placeholder="Ex.: loja ou marketplace não listado" className="mt-2 h-11 w-full rounded-xl border border-[#cfe4eb] px-3 font-medium text-[#173a46] outline-none focus:border-[#0a6787] focus:ring-4 focus:ring-sky-100" /></label>}
@@ -573,6 +582,7 @@ export default function PacotesTotalExpressPage() {
           <div className="flex flex-col-reverse gap-3 border-t border-[#e0eef2] bg-[#f8fcfd] px-6 py-5 sm:flex-row sm:justify-end"><button type="button" onClick={fecharModal} disabled={salvando} className="h-11 rounded-xl px-5 text-sm font-black text-[#58727d] transition-colors hover:bg-[#eaf7fb] disabled:opacity-50">Cancelar</button><button type="submit" disabled={salvando} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[#0a6787] px-6 text-sm font-black text-white transition-colors hover:bg-[#07516a] disabled:cursor-wait disabled:opacity-70 focus:outline-none focus:ring-4 focus:ring-sky-200"><Icone nome="check" className="h-4 w-4" />{salvando ? 'Salvando…' : pacoteEditando ? 'Salvar alterações' : 'Registrar pacote'}</button></div>
         </form>
       </div>}
+      <LeitorEtiquetaCelularModal aberto={leitorCelularAberto} aoFechar={() => setLeitorCelularAberto(false)} aoReceberCodigo={receberCodigoDoCelular} />
     </div>
   );
 }

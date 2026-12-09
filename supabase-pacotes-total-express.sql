@@ -84,3 +84,45 @@ using (true);
 
 grant select, insert, update, delete on table public.pacotes_total_express to anon, authenticated;
 grant usage, select on sequence public.pacotes_total_express_id_seq to anon, authenticated;
+
+-- Sessões temporárias usadas pelo leitor de etiqueta no celular.
+-- O token aleatório do QR Code expira em dez minutos e conecta somente
+-- aquele computador ao celular que leu a etiqueta.
+create table if not exists public.leituras_etiqueta_celular (
+  token uuid primary key,
+  codigo_rastreio text,
+  expira_em timestamptz not null,
+  lido_em timestamptz,
+  created_at timestamptz not null default now(),
+  constraint leituras_etiqueta_celular_expira_check check (expira_em > created_at)
+);
+
+create index if not exists leituras_etiqueta_celular_expira_em_idx
+  on public.leituras_etiqueta_celular(expira_em);
+
+alter table public.leituras_etiqueta_celular enable row level security;
+
+drop policy if exists "leituras_etiqueta_celular_select" on public.leituras_etiqueta_celular;
+create policy "leituras_etiqueta_celular_select"
+on public.leituras_etiqueta_celular for select
+using (true);
+
+drop policy if exists "leituras_etiqueta_celular_insert" on public.leituras_etiqueta_celular;
+create policy "leituras_etiqueta_celular_insert"
+on public.leituras_etiqueta_celular for insert
+with check (true);
+
+drop policy if exists "leituras_etiqueta_celular_update" on public.leituras_etiqueta_celular;
+create policy "leituras_etiqueta_celular_update"
+on public.leituras_etiqueta_celular for update
+using (true)
+with check (true);
+
+drop policy if exists "leituras_etiqueta_celular_delete" on public.leituras_etiqueta_celular;
+create policy "leituras_etiqueta_celular_delete"
+on public.leituras_etiqueta_celular for delete
+using (true);
+
+grant select, insert, update, delete on table public.leituras_etiqueta_celular to anon, authenticated;
+
+notify pgrst, 'reload schema';
