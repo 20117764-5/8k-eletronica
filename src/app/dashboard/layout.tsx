@@ -31,6 +31,7 @@ export default function DashboardLayout({
   const [isOrcamentoModalOpen, setIsOrcamentoModalOpen] = useState(false);
   const [isEncerrarModalOpen, setIsEncerrarModalOpen] = useState(false);
   const [isReabrirModalOpen, setIsReabrirModalOpen] = useState(false); // NOVO ESTADO
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   
   const [osNumber, setOsNumber] = useState('');
 
@@ -73,7 +74,7 @@ export default function DashboardLayout({
   };
 
   return (
-    <div className="flex min-h-screen bg-[#f0f9ff] relative">
+    <div className="relative flex min-h-screen flex-col bg-[#f0f9ff] lg:flex-row">
       
       {/* MODAL: ALTERAR O.S. */}
       {isAlterarModalOpen && (
@@ -160,8 +161,8 @@ export default function DashboardLayout({
       )}
 
       {/* Sidebar */}
-      <aside className="w-64 bg-[#f4c400] text-[#0a0a0a] flex flex-col p-5 space-y-7 shadow-xl border-r border-[#d8a900]">
-        <div className="flex items-center gap-3 rounded-xl bg-white p-3 shadow-sm border border-[#d8a900]/40">
+      <aside className="flex w-full shrink-0 flex-col bg-[#f4c400] p-4 text-[#0a0a0a] shadow-xl lg:w-64 lg:p-5 lg:space-y-7 lg:border-r lg:border-[#d8a900]">
+        <div className="flex items-center gap-3 rounded-xl border border-[#d8a900]/40 bg-white p-3 shadow-sm">
           <Image
             src="/logo.png"
             alt="Logo 8K Eletrônica"
@@ -174,10 +175,18 @@ export default function DashboardLayout({
             <h1 className="text-lg font-black tracking-tight text-[#0a6787]">8K Eletrônica</h1>
             <p className="text-[10px] uppercase tracking-[2px] text-[#6d6251] font-bold">Assistência Técnica</p>
           </div>
+          <button
+            type="button"
+            onClick={() => setIsMobileMenuOpen((aberto) => !aberto)}
+            aria-expanded={isMobileMenuOpen}
+            className="ml-auto rounded-lg bg-[#0a6787] px-3 py-2 text-xs font-black text-white transition-colors hover:bg-[#08526c] focus:outline-none focus:ring-4 focus:ring-[#0a6787]/25 lg:hidden"
+          >
+            {isMobileMenuOpen ? 'Fechar menu' : 'Menu'}
+          </button>
         </div>
 
         {/* Navegação Principal */}
-        <nav className="flex-1 flex flex-col space-y-1">
+        <nav className={`${isMobileMenuOpen ? 'flex' : 'hidden'} mt-4 flex-1 flex-col space-y-1 lg:mt-0 lg:flex`}>
           <p className={sectionClass}>Painel Geral</p>
           <Link href="/dashboard" className={navLinkClass('/dashboard')}>
             <span className="text-lg">📊</span><span className="text-sm font-medium">Dashboard</span>
@@ -228,6 +237,9 @@ export default function DashboardLayout({
           <Link href="/dashboard/consultar-valores-servico" className={navLinkClass('/dashboard/consultar-valores-servico')}>
             <span className="text-lg">🏷️</span><span className="text-sm">Consultar valores de serviço</span>
           </Link>
+          <Link href="/dashboard/pacotes-total-express" className={navLinkClass('/dashboard/pacotes-total-express')}>
+            <span className="text-lg">📬</span><span className="text-sm">Pacotes Total Express</span>
+          </Link>
           <Link href="/dashboard/estoque" className={navLinkClass('/dashboard/estoque')}>
             <span className="text-lg">📦</span><span className="text-sm">Estoque</span>
           </Link>
@@ -239,14 +251,14 @@ export default function DashboardLayout({
           </Link>
         </nav>
 
-        <div className="pt-4 border-t border-[#0a0a0a]/20">
+        <div className={`${isMobileMenuOpen ? 'block' : 'hidden'} mt-4 border-t border-[#0a0a0a]/20 pt-4 lg:mt-0 lg:block`}>
           <Link href="/" className="flex items-center gap-3 px-4 py-3 rounded-xl hover:bg-[#0a0a0a] hover:text-white text-[#0a0a0a] transition-all">
             <span className="text-lg">🚪</span><span className="text-sm font-medium">Sair do Sistema</span>
           </Link>
         </div>
       </aside>
 
-      <main className="flex-1 p-10 overflow-y-auto">
+      <main className="flex-1 overflow-y-auto p-4 md:p-6 lg:p-10">
         <div className="max-w-7xl mx-auto">
           {children}
         </div>
