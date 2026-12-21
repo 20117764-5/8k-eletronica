@@ -11,6 +11,7 @@ create table if not exists public.pacotes_total_express (
   destinatario_telefone text,
   status text not null default 'Recebido no ponto',
   data_retirada timestamptz,
+  data_coleta_prevista date not null,
   observacoes text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
@@ -33,6 +34,45 @@ create table if not exists public.pacotes_total_express (
   )
 );
 
+-- Coleta diária: até 11:00 em ponto o pacote entra na coleta do mesmo dia.
+-- Após 11:00, entra na coleta do dia seguinte. Atualiza os pacotes já salvos.
+alter table public.pacotes_total_express
+  add column if not exists data_coleta_prevista date;
+
+update public.pacotes_total_express
+set data_coleta_prevista = case
+  when (data_bipagem at time zone 'America/Sao_Paulo')::time <= time '11:00:00'
+    then (data_bipagem at time zone 'America/Sao_Paulo')::date
+  else ((data_bipagem at time zone 'America/Sao_Paulo')::date + 1)
+end
+where data_coleta_prevista is null;
+
+-- Proteção no banco: mesmo que uma tela antiga não envie o campo, a coleta
+-- é calculada automaticamente antes de gravar o pacote.
+create or replace function public.definir_data_coleta_prevista_pacote()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  new.data_coleta_prevista := case
+    when (new.data_bipagem at time zone 'America/Sao_Paulo')::time <= time '11:00:00'
+      then (new.data_bipagem at time zone 'America/Sao_Paulo')::date
+    else ((new.data_bipagem at time zone 'America/Sao_Paulo')::date + 1)
+  end;
+  return new;
+end;
+$$;
+
+drop trigger if exists pacotes_total_express_definir_coleta on public.pacotes_total_express;
+create trigger pacotes_total_express_definir_coleta
+before insert or update of data_bipagem on public.pacotes_total_express
+for each row
+execute function public.definir_data_coleta_prevista_pacote();
+
+alter table public.pacotes_total_express
+  alter column data_coleta_prevista set not null;
+
 create index if not exists pacotes_total_express_data_bipagem_idx
   on public.pacotes_total_express(data_bipagem desc);
 
@@ -41,6 +81,9 @@ create index if not exists pacotes_total_express_status_idx
 
 create index if not exists pacotes_total_express_parceiro_idx
   on public.pacotes_total_express(parceiro);
+
+create index if not exists pacotes_total_express_data_coleta_prevista_idx
+  on public.pacotes_total_express(data_coleta_prevista);
 
 create or replace function public.atualizar_updated_at_pacotes_total_express()
 returns trigger

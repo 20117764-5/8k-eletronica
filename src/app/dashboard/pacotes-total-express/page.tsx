@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState, type SVGProps } from 'react'
 import { supabase } from '@/lib/supabase';
 import { PARCEIROS_TOTAL_EXPRESS, type ParceiroTotalExpress } from '@/data/totalExpressParceiros';
 import LeitorEtiquetaCelularModal from '@/components/LeitorEtiquetaCelularModal';
+import { calcularPrevisaoColeta } from '@/lib/coletaTotalExpress';
 
 const STATUS_PACOTE = [
   'Recebido no ponto',
@@ -26,6 +27,7 @@ type Pacote = {
   destinatario_telefone: string | null;
   status: StatusPacote;
   data_retirada: string | null;
+  data_coleta_prevista: string | null;
   observacoes: string | null;
 };
 
@@ -115,6 +117,20 @@ function dataHora(valor: string | null) {
     : data.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
 }
 
+function formatarData(valor: string | null) {
+  if (!valor) return 'Não informada';
+  const data = new Date(`${valor.slice(0, 10)}T12:00:00`);
+  return Number.isNaN(data.getTime()) ? valor : data.toLocaleDateString('pt-BR');
+}
+
+function dadosDaColeta(pacote: Pick<Pacote, 'data_bipagem' | 'data_coleta_prevista'>) {
+  const calculada = calcularPrevisaoColeta(pacote.data_bipagem);
+  return {
+    data: pacote.data_coleta_prevista || calculada?.dataColeta || '',
+    coletaNoMesmoDia: calculada?.coletaNoMesmoDia || false,
+  };
+}
+
 function tituloParceiro(pacote: Pick<Pacote, 'parceiro' | 'parceiro_outro'>) {
   return pacote.parceiro === 'Outro parceiro' ? (pacote.parceiro_outro || 'Outro parceiro') : pacote.parceiro;
 }
@@ -137,6 +153,7 @@ function normalizarPacote(item: Record<string, unknown>): Pacote {
     destinatario_telefone: item.destinatario_telefone ? String(item.destinatario_telefone) : null,
     status,
     data_retirada: item.data_retirada ? String(item.data_retirada) : null,
+    data_coleta_prevista: item.data_coleta_prevista ? String(item.data_coleta_prevista) : null,
     observacoes: item.observacoes ? String(item.observacoes) : null,
   };
 }
@@ -163,6 +180,18 @@ function periodoAnterior(periodo: string, deslocamento: number) {
   const [ano, mes] = periodo.split('-').map(Number);
   const data = new Date(ano, mes - 1 + deslocamento, 1);
   return `${data.getFullYear()}-${String(data.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function ColetaPrevista({ pacote }: { pacote: Pacote }) {
+  const coleta = dadosDaColeta(pacote);
+  return (
+    <td className="whitespace-nowrap px-4 py-4">
+      <p className="font-black text-[#0a6787]">{formatarData(coleta.data)}</p>
+      <span className={`mt-1 inline-flex rounded-full px-2 py-0.5 text-[10px] font-black ${coleta.coletaNoMesmoDia ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
+        {coleta.coletaNoMesmoDia ? 'Mesmo dia' : 'Dia seguinte'}
+      </span>
+    </td>
+  );
 }
 
 export default function PacotesTotalExpressPage() {
@@ -218,6 +247,10 @@ export default function PacotesTotalExpressPage() {
   const faixa = calcularFaixa(pacotesContabilizados.length);
   const fechamentoEstimado = pacotesContabilizados.length * faixa.valorUnitario;
   const pendentes = pacotes.filter((pacote) => pacote.status === 'Recebido no ponto').length;
+  const previsaoDaBipagem = useMemo(
+    () => form.data_bipagem ? calcularPrevisaoColeta(form.data_bipagem) : null,
+    [form.data_bipagem],
+  );
 
   const pacotesFiltrados = useMemo(() => {
     const termo = normalizarTexto(busca);
@@ -298,8 +331,13 @@ export default function PacotesTotalExpressPage() {
 
     const codigo = form.codigo_rastreio.trim().toUpperCase();
     const parceiroOutro = form.parceiro_outro.trim();
+    const previsaoColeta = calcularPrevisaoColeta(form.data_bipagem);
     if (!codigo || !form.data_bipagem) {
       setErro('Informe o código de rastreio e a data/hora da bipagem.');
+      return;
+    }
+    if (!previsaoColeta) {
+      setErro('A data e a hora da bipagem não são válidas. Corrija para calcular a coleta.');
       return;
     }
     if (form.parceiro === 'Outro parceiro' && !parceiroOutro) {
@@ -324,6 +362,7 @@ export default function PacotesTotalExpressPage() {
       data_retirada: form.status === 'Retirado pelo destinatário' && form.data_retirada
         ? new Date(form.data_retirada).toISOString()
         : null,
+      data_coleta_prevista: previsaoColeta.dataColeta,
       observacoes: form.observacoes.trim() || null,
     };
 
@@ -387,9 +426,10 @@ export default function PacotesTotalExpressPage() {
   }
 
   function exportarCsv() {
-    const colunas = ['Data e hora da bipagem', 'Rastreio', 'Parceiro', 'Destinatário', 'Telefone', 'Status', 'Data da retirada', 'Observações'];
+    const colunas = ['Data e hora da bipagem', 'Coleta prevista', 'Rastreio', 'Parceiro', 'Destinatário', 'Telefone', 'Status', 'Data da retirada', 'Observações'];
     const linhas = pacotesFiltrados.map((pacote) => [
       dataHora(pacote.data_bipagem),
+      formatarData(dadosDaColeta(pacote).data),
       pacote.codigo_rastreio,
       tituloParceiro(pacote),
       pacote.destinatario_nome || '',
@@ -537,15 +577,16 @@ export default function PacotesTotalExpressPage() {
         </div>
 
         <div className="mt-5 overflow-x-auto rounded-xl border border-[#d9edf3]">
-          <table className="min-w-[940px] w-full text-left text-sm">
+          <table className="min-w-[1060px] w-full text-left text-sm">
             <thead className="bg-[#eef9fc] text-[11px] uppercase tracking-wide text-[#356b7d]">
-              <tr><th className="px-4 py-3 font-black">Bipagem</th><th className="px-4 py-3 font-black">Rastreio / parceiro</th><th className="px-4 py-3 font-black">Destinatário</th><th className="px-4 py-3 font-black">Status</th><th className="px-4 py-3 text-right font-black">Ações</th></tr>
+              <tr><th className="px-4 py-3 font-black">Bipagem</th><th className="px-4 py-3 font-black">Coleta prevista</th><th className="px-4 py-3 font-black">Rastreio / parceiro</th><th className="px-4 py-3 font-black">Destinatário</th><th className="px-4 py-3 font-black">Status</th><th className="px-4 py-3 text-right font-black">Ações</th></tr>
             </thead>
             <tbody className="divide-y divide-[#e1f0f4] text-[#214450]">
-              {carregando ? <tr><td colSpan={5} className="px-4 py-12 text-center font-medium text-[#58727d]">Carregando os pacotes de {periodoLegivel(periodo)}…</td></tr> : null}
-              {!carregando && pacotesFiltrados.length === 0 ? <tr><td colSpan={5} className="px-4 py-12 text-center"><div className="mx-auto flex max-w-sm flex-col items-center"><div className="mb-3 rounded-full bg-[#eaf7fb] p-3 text-[#0a6787]"><Icone nome="pacote" className="h-6 w-6" /></div><p className="font-black text-[#0a6787]">Nenhum pacote encontrado</p><p className="mt-1 text-sm text-[#58727d]">Registre uma bipagem ou altere os filtros para visualizar o mês.</p></div></td></tr> : null}
+              {carregando ? <tr><td colSpan={6} className="px-4 py-12 text-center font-medium text-[#58727d]">Carregando os pacotes de {periodoLegivel(periodo)}…</td></tr> : null}
+              {!carregando && pacotesFiltrados.length === 0 ? <tr><td colSpan={6} className="px-4 py-12 text-center"><div className="mx-auto flex max-w-sm flex-col items-center"><div className="mb-3 rounded-full bg-[#eaf7fb] p-3 text-[#0a6787]"><Icone nome="pacote" className="h-6 w-6" /></div><p className="font-black text-[#0a6787]">Nenhum pacote encontrado</p><p className="mt-1 text-sm text-[#58727d]">Registre uma bipagem ou altere os filtros para visualizar o mês.</p></div></td></tr> : null}
               {!carregando && pacotesFiltrados.map((pacote) => <tr key={pacote.id} className="transition-colors hover:bg-[#fbfeff]">
                 <td className="whitespace-nowrap px-4 py-4 font-medium tabular-nums text-[#58727d]">{dataHora(pacote.data_bipagem)}</td>
+                <ColetaPrevista pacote={pacote} />
                 <td className="px-4 py-4"><p className="font-black text-[#0a6787]">{pacote.codigo_rastreio}</p><p className="mt-1 text-xs font-medium text-[#58727d]">{tituloParceiro(pacote)}</p></td>
                 <td className="px-4 py-4"><p className="font-bold">{pacote.destinatario_nome || 'Não informado'}</p>{pacote.destinatario_telefone && <p className="mt-1 text-xs text-[#58727d]">{pacote.destinatario_telefone}</p>}</td>
                 <td className="px-4 py-4"><span className={`inline-flex rounded-full border px-3 py-1 text-xs font-black ${classeStatus(pacote.status)}`}>{pacote.status}</span>{pacote.status === 'Retirado pelo destinatário' && <p className="mt-1 text-xs text-[#58727d]">{dataHora(pacote.data_retirada)}</p>}</td>
@@ -572,6 +613,7 @@ export default function PacotesTotalExpressPage() {
             <label className="md:col-span-2"><span className="text-sm font-black text-[#214450]">Código de rastreio *</span><div className="mt-2 flex flex-col gap-2 sm:flex-row"><input required autoFocus value={form.codigo_rastreio} onChange={(event) => atualizarForm('codigo_rastreio', event.target.value)} placeholder="Bipe ou digite o código da etiqueta" className="h-11 min-w-0 flex-1 rounded-xl border border-[#cfe4eb] px-3 font-bold uppercase text-[#173a46] outline-none focus:border-[#0a6787] focus:ring-4 focus:ring-sky-100" /><button type="button" onClick={() => setLeitorCelularAberto(true)} className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl border border-[#0a6787] px-4 text-sm font-black text-[#0a6787] transition-colors hover:bg-[#eaf7fb] focus:outline-none focus:ring-4 focus:ring-sky-100"><Icone nome="camera" className="h-4 w-4" />Ler pelo celular</button></div><span className="mt-2 block text-xs font-medium text-[#58727d]">Abra o QR Code no computador, leia com o celular e use a câmera para capturar a etiqueta.</span></label>
             <label><span className="text-sm font-black text-[#214450]">Parceiro *</span><select value={form.parceiro} onChange={(event) => atualizarForm('parceiro', event.target.value as ParceiroTotalExpress)} className="mt-2 h-11 w-full rounded-xl border border-[#cfe4eb] bg-white px-3 font-medium text-[#173a46] outline-none focus:border-[#0a6787] focus:ring-4 focus:ring-sky-100">{PARCEIROS_TOTAL_EXPRESS.map((parceiro) => <option key={parceiro} value={parceiro}>{parceiro}</option>)}</select></label>
             <label><span className="text-sm font-black text-[#214450]">Data e hora da bipagem *</span><input type="datetime-local" required value={form.data_bipagem} onChange={(event) => atualizarForm('data_bipagem', event.target.value)} className="mt-2 h-11 w-full rounded-xl border border-[#cfe4eb] px-3 font-medium text-[#173a46] outline-none focus:border-[#0a6787] focus:ring-4 focus:ring-sky-100" /></label>
+            {previsaoDaBipagem && <div className={`md:col-span-2 rounded-xl px-4 py-3 ${previsaoDaBipagem.coletaNoMesmoDia ? 'bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200' : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200'}`}><div className="flex items-start gap-3"><div className="mt-0.5"><Icone nome="calendario" className="h-5 w-5" /></div><div><p className="font-black">Coleta prevista: {formatarData(previsaoDaBipagem.dataColeta)}</p><p className="mt-1 text-xs font-medium leading-5">{previsaoDaBipagem.coletaNoMesmoDia ? 'Bipado até as 11:00: entra na coleta deste mesmo dia.' : 'Bipado após as 11:00: entra na coleta do dia seguinte.'} A regra é recalculada se você alterar a data ou a hora.</p></div></div></div>}
             {form.parceiro === 'Outro parceiro' && <label className="md:col-span-2"><span className="text-sm font-black text-[#214450]">Nome do parceiro *</span><input required value={form.parceiro_outro} onChange={(event) => atualizarForm('parceiro_outro', event.target.value)} placeholder="Ex.: loja ou marketplace não listado" className="mt-2 h-11 w-full rounded-xl border border-[#cfe4eb] px-3 font-medium text-[#173a46] outline-none focus:border-[#0a6787] focus:ring-4 focus:ring-sky-100" /></label>}
             <label><span className="text-sm font-black text-[#214450]">Nome do destinatário</span><input value={form.destinatario_nome} onChange={(event) => atualizarForm('destinatario_nome', event.target.value)} placeholder="Nome que consta na etiqueta" className="mt-2 h-11 w-full rounded-xl border border-[#cfe4eb] px-3 font-medium text-[#173a46] outline-none focus:border-[#0a6787] focus:ring-4 focus:ring-sky-100" /></label>
             <label><span className="text-sm font-black text-[#214450]">Telefone do destinatário</span><input value={form.destinatario_telefone} onChange={(event) => atualizarForm('destinatario_telefone', event.target.value)} placeholder="Opcional" className="mt-2 h-11 w-full rounded-xl border border-[#cfe4eb] px-3 font-medium text-[#173a46] outline-none focus:border-[#0a6787] focus:ring-4 focus:ring-sky-100" /></label>
