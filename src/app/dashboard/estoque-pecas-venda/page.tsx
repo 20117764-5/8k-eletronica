@@ -2,6 +2,11 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
+import {
+  GarantiaPecaVendaPrint,
+  type FormatoImpressaoGarantia,
+  type GarantiaPecaVenda,
+} from '@/components/GarantiaPecaVendaPrint';
 
 type CondicaoPeca = 'Nova' | 'Usada';
 type EstadoPeca = 'Boa' | 'Ruim';
@@ -35,10 +40,36 @@ interface PecaForm {
   local_armazenamento: string;
 }
 
+interface VendaPecaForm {
+  data_venda: string;
+  emitir_garantia: boolean;
+  cliente_nome: string;
+  cliente_telefone: string;
+  cliente_cpf: string;
+  prazo_garantia_dias: string;
+  valor_venda: string;
+  observacoes: string;
+}
+
+interface GarantiaSelecionada {
+  garantia: GarantiaPecaVenda;
+  peca: PecaVenda;
+}
+
+interface ImpressaoGarantia extends GarantiaSelecionada {
+  formato: FormatoImpressaoGarantia;
+}
+
 function dataHojeLocal() {
   const agora = new Date();
   const local = new Date(agora.getTime() - agora.getTimezoneOffset() * 60_000);
   return local.toISOString().slice(0, 10);
+}
+
+function dataHoraAgoraLocal() {
+  const agora = new Date();
+  const local = new Date(agora.getTime() - agora.getTimezoneOffset() * 60_000);
+  return local.toISOString().slice(0, 16);
 }
 
 function criarFormInicial(): PecaForm {
@@ -52,6 +83,19 @@ function criarFormInicial(): PecaForm {
     condicao: 'Usada',
     estado: '',
     local_armazenamento: '',
+  };
+}
+
+function criarVendaInicial(): VendaPecaForm {
+  return {
+    data_venda: dataHoraAgoraLocal(),
+    emitir_garantia: true,
+    cliente_nome: '',
+    cliente_telefone: '',
+    cliente_cpf: '',
+    prazo_garantia_dias: '90',
+    valor_venda: '',
+    observacoes: '',
   };
 }
 
@@ -97,6 +141,27 @@ function normalizarPeca(item: Record<string, unknown>): PecaVenda {
   };
 }
 
+function normalizarGarantia(item: Record<string, unknown>): GarantiaPecaVenda {
+  return {
+    id: Number(item.id),
+    peca_venda_id: Number(item.peca_venda_id),
+    produto_nome: String(item.produto_nome || ''),
+    produto_marca: item.produto_marca ? String(item.produto_marca) : null,
+    produto_modelo: item.produto_modelo ? String(item.produto_modelo) : null,
+    produto_versao: item.produto_versao ? String(item.produto_versao) : null,
+    produto_codigo: item.produto_codigo ? String(item.produto_codigo) : null,
+    produto_condicao: item.produto_condicao ? String(item.produto_condicao) : null,
+    produto_estado: item.produto_estado ? String(item.produto_estado) : null,
+    cliente_nome: String(item.cliente_nome || ''),
+    cliente_telefone: item.cliente_telefone ? String(item.cliente_telefone) : null,
+    cliente_cpf: item.cliente_cpf ? String(item.cliente_cpf) : null,
+    data_venda: String(item.data_venda || ''),
+    prazo_garantia_dias: Number(item.prazo_garantia_dias || 90),
+    valor_venda: item.valor_venda === null || item.valor_venda === undefined ? null : Number(item.valor_venda),
+    observacoes: item.observacoes ? String(item.observacoes) : null,
+  };
+}
+
 export default function EstoquePecasVendaPage() {
   const [pecas, setPecas] = useState<PecaVenda[]>([]);
   const [busca, setBusca] = useState('');
@@ -111,20 +176,51 @@ export default function EstoquePecasVendaPage() {
   const [idProcessando, setIdProcessando] = useState<number | null>(null);
   const recuperando = useRef(false);
   const [aviso, setAviso] = useState('');
+  const [garantiasPorPeca, setGarantiasPorPeca] = useState<Record<number, GarantiaPecaVenda>>({});
+  const [erroGarantias, setErroGarantias] = useState('');
+  const [isModalVendaOpen, setIsModalVendaOpen] = useState(false);
+  const [pecaParaVender, setPecaParaVender] = useState<PecaVenda | null>(null);
+  const [formVenda, setFormVenda] = useState<VendaPecaForm>(criarVendaInicial());
+  const [isSalvandoVenda, setIsSalvandoVenda] = useState(false);
+  const [garantiaConcluida, setGarantiaConcluida] = useState<GarantiaSelecionada | null>(null);
+  const [garantiaParaImpressao, setGarantiaParaImpressao] = useState<ImpressaoGarantia | null>(null);
 
   async function carregarPecas() {
     setIsLoading(true);
     setErroCarregamento('');
 
     try {
-      const { data, error } = await supabase
-        .from('estoque_pecas_venda')
-        .select('*')
-        .order('data_cadastro', { ascending: false })
-        .order('id', { ascending: false });
+      const [pecasResult, garantiasResult] = await Promise.all([
+        supabase
+          .from('estoque_pecas_venda')
+          .select('*')
+          .order('data_cadastro', { ascending: false })
+          .order('id', { ascending: false }),
+        supabase
+          .from('garantias_pecas_venda')
+          .select('*')
+          .is('cancelada_em', null)
+          .order('data_venda', { ascending: false }),
+      ]);
 
-      if (error) throw error;
-      setPecas((data || []).map((item) => normalizarPeca(item as Record<string, unknown>)));
+      if (pecasResult.error) throw pecasResult.error;
+      setPecas((pecasResult.data || []).map((item) => normalizarPeca(item as Record<string, unknown>)));
+
+      if (garantiasResult.error) {
+        if (garantiasResult.error.code !== 'PGRST205') {
+          console.error('Erro ao carregar garantias das peças vendidas:', garantiasResult.error);
+        }
+        setGarantiasPorPeca({});
+        setErroGarantias('As garantias ainda não estão ativadas. Execute o arquivo ativar-garantia-pecas-venda.sql no Supabase para emitir e reimprimir certificados.');
+      } else {
+        const mapaGarantias = (garantiasResult.data || []).reduce<Record<number, GarantiaPecaVenda>>((acumulado, item) => {
+          const garantia = normalizarGarantia(item as Record<string, unknown>);
+          if (!acumulado[garantia.peca_venda_id]) acumulado[garantia.peca_venda_id] = garantia;
+          return acumulado;
+        }, {});
+        setGarantiasPorPeca(mapaGarantias);
+        setErroGarantias('');
+      }
     } catch (error) {
       console.error('Erro ao carregar estoque de peças para venda:', error);
       setErroCarregamento(
@@ -138,6 +234,19 @@ export default function EstoquePecasVendaPage() {
   useEffect(() => {
     carregarPecas();
   }, []);
+
+  useEffect(() => {
+    if (!garantiaParaImpressao) return;
+
+    const temporizador = window.setTimeout(() => window.print(), 180);
+    const finalizarImpressao = () => setGarantiaParaImpressao(null);
+    window.addEventListener('afterprint', finalizarImpressao, { once: true });
+
+    return () => {
+      window.clearTimeout(temporizador);
+      window.removeEventListener('afterprint', finalizarImpressao);
+    };
+  }, [garantiaParaImpressao]);
 
   const pecasFiltradas = useMemo(() => {
     const termo = normalizarTexto(busca);
@@ -246,31 +355,87 @@ export default function EstoquePecasVendaPage() {
     }
   }
 
-  async function marcarComoVendido(peca: PecaVenda) {
-    const confirmou = window.confirm(
-      `Dar baixa em “${peca.nome_peca}” como vendido?\n\nA peça sairá da lista de disponíveis e ficará no histórico de vendidos.`,
-    );
-    if (!confirmou) return;
+  function abrirVenda(peca: PecaVenda) {
+    setPecaParaVender(peca);
+    setFormVenda(criarVendaInicial());
+    setGarantiaConcluida(null);
+    setIsModalVendaOpen(true);
+  }
 
-    setIdProcessando(peca.id);
+  function fecharModalVenda() {
+    if (isSalvandoVenda) return;
+    setIsModalVendaOpen(false);
+    setPecaParaVender(null);
+    setGarantiaConcluida(null);
+    setFormVenda(criarVendaInicial());
+  }
+
+  async function registrarVenda(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!pecaParaVender || isSalvandoVenda) return;
+
+    const prazoGarantia = Number(formVenda.prazo_garantia_dias);
+    const valorVenda = formVenda.valor_venda.trim() === '' ? null : Number(formVenda.valor_venda);
+
+    if (formVenda.emitir_garantia && !formVenda.cliente_nome.trim()) {
+      alert('Informe o nome do cliente para emitir a garantia.');
+      return;
+    }
+    if (formVenda.emitir_garantia && (!Number.isInteger(prazoGarantia) || prazoGarantia < 1 || prazoGarantia > 1095)) {
+      alert('Informe um prazo de garantia entre 1 e 1095 dias.');
+      return;
+    }
+    if (valorVenda !== null && (!Number.isFinite(valorVenda) || valorVenda < 0)) {
+      alert('Informe um valor de venda válido ou deixe o campo em branco.');
+      return;
+    }
+
+    setIsSalvandoVenda(true);
+    setAviso('');
+
     try {
-      const dataVenda = new Date().toISOString();
-      const { error } = await supabase
-        .from('estoque_pecas_venda')
-        .update({ status: 'Vendido', data_venda: dataVenda })
-        .eq('id', peca.id)
-        .eq('status', 'Disponível');
+      const dataVenda = new Date(formVenda.data_venda);
+      if (Number.isNaN(dataVenda.getTime())) throw new Error('Informe a data e hora da venda.');
+
+      const { data, error } = await supabase.rpc('registrar_venda_peca_com_garantia', {
+        p_peca_id: pecaParaVender.id,
+        p_emitir_garantia: formVenda.emitir_garantia,
+        p_data_venda: dataVenda.toISOString(),
+        p_cliente_nome: formVenda.cliente_nome.trim() || null,
+        p_cliente_telefone: formVenda.cliente_telefone.trim() || null,
+        p_cliente_cpf: formVenda.cliente_cpf.trim() || null,
+        p_prazo_garantia_dias: formVenda.emitir_garantia ? prazoGarantia : null,
+        p_valor_venda: valorVenda,
+        p_observacoes: formVenda.observacoes.trim() || null,
+      });
 
       if (error) throw error;
-      setPecas((lista) => lista.map((item) => (
-        item.id === peca.id ? { ...item, status: 'Vendido', data_venda: dataVenda } : item
-      )));
+
+      const resultado = Array.isArray(data) ? data[0] : data;
+      if (!resultado || !resultado.peca) throw new Error('A venda foi salva, mas o retorno da peça não foi encontrado. Atualize a lista.');
+
+      const pecaVendida = normalizarPeca(resultado.peca as Record<string, unknown>);
+      setPecas((lista) => lista.map((item) => (item.id === pecaVendida.id ? pecaVendida : item)));
+
+      if (formVenda.emitir_garantia && resultado.garantia) {
+        const garantia = normalizarGarantia(resultado.garantia as Record<string, unknown>);
+        setGarantiasPorPeca((mapa) => ({ ...mapa, [garantia.peca_venda_id]: garantia }));
+        setGarantiaConcluida({ garantia, peca: pecaVendida });
+        setAviso(`Venda registrada. A garantia #${garantia.id} está pronta para impressão.`);
+      } else {
+        fecharModalVenda();
+        setAviso(`“${pecaVendida.nome_peca}” foi registrada como vendida.`);
+      }
     } catch (error) {
-      console.error('Erro ao dar baixa na peça:', error);
+      console.error('Erro ao registrar venda de peça:', error);
       alert(`Não foi possível registrar a venda. ${mensagemDoErro(error)}`);
     } finally {
-      setIdProcessando(null);
+      setIsSalvandoVenda(false);
     }
+  }
+
+  function imprimirGarantia(selecao: GarantiaSelecionada, formato: FormatoImpressaoGarantia) {
+    setGarantiaParaImpressao({ ...selecao, formato });
   }
 
   async function recuperarPeca(peca: PecaVenda) {
@@ -403,6 +568,11 @@ export default function EstoquePecasVendaPage() {
           {erroCarregamento}
         </div>
       )}
+      {erroGarantias && (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm font-bold text-amber-800">
+          {erroGarantias}
+        </div>
+      )}
 
       <section className="overflow-hidden rounded-3xl border border-[#e0f1f7] bg-white shadow-sm">
         <div className="overflow-x-auto">
@@ -465,18 +635,30 @@ export default function EstoquePecasVendaPage() {
                     <td className="min-w-[230px] px-5 py-4">
                       <div className="flex flex-wrap justify-end gap-2">
                         {foiVendida && (
-                          <button type="button" onClick={() => recuperarPeca(peca)} disabled={idProcessando !== null} className="rounded-lg bg-amber-500 px-4 py-2 text-xs font-black text-white hover:bg-amber-600 disabled:opacity-50">
-                            {idProcessando === peca.id ? 'Aguarde...' : 'Recuperar'}
-                          </button>
+                          <>
+                            {garantiasPorPeca[peca.id] && (
+                              <button
+                                type="button"
+                                onClick={() => setGarantiaConcluida({ garantia: garantiasPorPeca[peca.id], peca })}
+                                disabled={idProcessando !== null}
+                                className="rounded-lg bg-[#0a6787] px-4 py-2 text-xs font-black text-white hover:bg-[#08526c] disabled:opacity-50"
+                              >
+                                Garantia
+                              </button>
+                            )}
+                            <button type="button" onClick={() => recuperarPeca(peca)} disabled={idProcessando !== null} className="rounded-lg bg-amber-500 px-4 py-2 text-xs font-black text-white hover:bg-amber-600 disabled:opacity-50">
+                              {idProcessando === peca.id ? 'Aguarde...' : 'Recuperar'}
+                            </button>
+                          </>
                         )}
                         {!foiVendida && (
                           <button
                             type="button"
-                            onClick={() => marcarComoVendido(peca)}
+                            onClick={() => abrirVenda(peca)}
                             disabled={idProcessando === peca.id}
                             className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-black text-white hover:bg-emerald-600 disabled:opacity-50"
                           >
-                            Vendido
+                            Registrar venda
                           </button>
                         )}
                         <button
@@ -572,6 +754,130 @@ export default function EstoquePecasVendaPage() {
             </form>
           </div>
         </div>
+      )}
+
+      {isModalVendaOpen && pecaParaVender && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0a6787]/80 p-4 backdrop-blur-sm">
+          <div className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl">
+            <div className="flex items-start justify-between gap-4 bg-[#0a6787] p-6 text-white">
+              <div className="min-w-0">
+                <h3 className="text-xl font-black">{garantiaConcluida ? 'Garantia pronta para impressão' : 'Registrar venda da peça'}</h3>
+                <p className="mt-1 break-words text-sm font-medium text-[#a3d8e8]">
+                  {garantiaConcluida
+                    ? 'Escolha o formato de impressão que será entregue ao cliente.'
+                    : 'A baixa da peça e a garantia serão registradas juntas.'}
+                </p>
+              </div>
+              <button type="button" onClick={fecharModalVenda} disabled={isSalvandoVenda} className="h-10 w-10 shrink-0 rounded-full bg-white/10 text-xl font-black hover:bg-white/20 disabled:opacity-50" aria-label="Fechar">×</button>
+            </div>
+
+            {garantiaConcluida ? (
+              <div className="overflow-y-auto p-6 md:p-8">
+                <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5 text-emerald-900">
+                  <p className="text-lg font-black">Garantia #{garantiaConcluida.garantia.id} registrada</p>
+                  <p className="mt-1 text-sm font-medium">
+                    Cliente: {garantiaConcluida.garantia.cliente_nome} · Prazo: {garantiaConcluida.garantia.prazo_garantia_dias} dias.
+                  </p>
+                </div>
+
+                <div className="mt-6 grid gap-4 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={() => imprimirGarantia(garantiaConcluida, 'termica')}
+                    className="rounded-2xl bg-[#0a6787] p-5 text-left text-white shadow-lg transition-colors hover:bg-[#08526c]"
+                  >
+                    <span className="block text-base font-black">Imprimir na Elgin 80 mm</span>
+                    <span className="mt-1 block text-sm font-medium text-[#d8f3fc]">Certificado compacto para bobina térmica.</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => imprimirGarantia(garantiaConcluida, 'a4')}
+                    className="rounded-2xl border border-[#d8a900] bg-[#f4c400] p-5 text-left text-[#0a0a0a] shadow-lg transition-colors hover:bg-[#ffd84d]"
+                  >
+                    <span className="block text-base font-black">Imprimir em folha A4</span>
+                    <span className="mt-1 block text-sm font-medium text-[#514b35]">Versão completa para impressora comum.</span>
+                  </button>
+                </div>
+
+                <p className="mt-5 text-sm font-medium text-gray-500">
+                  A janela de impressão abrirá em seguida. Nela, selecione a impressora Elgin i7 para a bobina de 80 mm ou a impressora comum para a folha A4.
+                </p>
+
+                <div className="mt-8 flex justify-end border-t border-[#e0f1f7] pt-6">
+                  <button type="button" onClick={fecharModalVenda} className="rounded-xl bg-[#0a6787] px-7 py-3 font-black text-white shadow-lg hover:bg-[#08526c]">Concluir</button>
+                </div>
+              </div>
+            ) : (
+              <form onSubmit={registrarVenda} className="overflow-y-auto p-6 md:p-8">
+                <div className="rounded-2xl border border-[#e0f1f7] bg-[#f8fcff] p-4">
+                  <p className="font-black text-[#0a6787]">{pecaParaVender.nome_peca}</p>
+                  <p className="mt-1 text-sm font-medium text-gray-600">
+                    {pecaParaVender.marca} · Modelo {pecaParaVender.modelo} · Código {pecaParaVender.codigo || 'não informado'}
+                  </p>
+                </div>
+
+                <div className="mt-6 grid grid-cols-1 gap-5 md:grid-cols-2">
+                  <div>
+                    <label htmlFor="data-venda-peca" className="mb-1 block text-xs font-black uppercase text-[#73a8bd]">Data e hora da venda *</label>
+                    <input id="data-venda-peca" type="datetime-local" required value={formVenda.data_venda} onChange={(event) => setFormVenda({ ...formVenda, data_venda: event.target.value })} className="w-full rounded-xl border border-[#e0f1f7] bg-[#f8fcff] px-4 py-3 font-bold text-[#0a6787] outline-none focus:border-[#38bdf8]" />
+                  </div>
+                  <div>
+                    <label htmlFor="valor-venda-peca" className="mb-1 block text-xs font-black uppercase text-[#73a8bd]">Valor da venda</label>
+                    <input id="valor-venda-peca" type="number" min="0" step="0.01" inputMode="decimal" value={formVenda.valor_venda} onChange={(event) => setFormVenda({ ...formVenda, valor_venda: event.target.value })} placeholder="Ex.: 150,00" className="w-full rounded-xl border border-[#e0f1f7] bg-[#f8fcff] px-4 py-3 font-bold text-[#0a6787] outline-none focus:border-[#38bdf8]" />
+                  </div>
+                </div>
+
+                <label className="mt-6 flex cursor-pointer items-start gap-3 rounded-2xl border border-[#cfe5ee] bg-[#f0f9ff] p-4 text-[#0a6787]">
+                  <input type="checkbox" checked={formVenda.emitir_garantia} onChange={(event) => setFormVenda({ ...formVenda, emitir_garantia: event.target.checked })} className="mt-1 h-4 w-4 accent-[#0a6787]" />
+                  <span>
+                    <span className="block font-black">Emitir certificado de garantia para esta venda</span>
+                    <span className="mt-1 block text-sm font-medium text-[#39728a]">Ao registrar, os dados desta peça ficam gravados no certificado, mesmo que o estoque seja alterado depois.</span>
+                  </span>
+                </label>
+
+                {formVenda.emitir_garantia && (
+                  <div className="mt-6 grid grid-cols-1 gap-5 md:grid-cols-2">
+                    <div className="md:col-span-2">
+                      <label htmlFor="cliente-garantia-peca" className="mb-1 block text-xs font-black uppercase text-[#73a8bd]">Nome do cliente *</label>
+                      <input id="cliente-garantia-peca" type="text" required value={formVenda.cliente_nome} onChange={(event) => setFormVenda({ ...formVenda, cliente_nome: event.target.value })} placeholder="Nome de quem comprou a peça" className="w-full rounded-xl border border-[#e0f1f7] bg-[#f8fcff] px-4 py-3 font-bold text-[#0a6787] outline-none focus:border-[#38bdf8]" />
+                    </div>
+                    <div>
+                      <label htmlFor="telefone-garantia-peca" className="mb-1 block text-xs font-black uppercase text-[#73a8bd]">Telefone</label>
+                      <input id="telefone-garantia-peca" type="tel" value={formVenda.cliente_telefone} onChange={(event) => setFormVenda({ ...formVenda, cliente_telefone: event.target.value })} placeholder="(00) 00000-0000" className="w-full rounded-xl border border-[#e0f1f7] bg-[#f8fcff] px-4 py-3 font-medium text-[#0a6787] outline-none focus:border-[#38bdf8]" />
+                    </div>
+                    <div>
+                      <label htmlFor="cpf-garantia-peca" className="mb-1 block text-xs font-black uppercase text-[#73a8bd]">CPF</label>
+                      <input id="cpf-garantia-peca" type="text" value={formVenda.cliente_cpf} onChange={(event) => setFormVenda({ ...formVenda, cliente_cpf: event.target.value })} placeholder="Opcional" className="w-full rounded-xl border border-[#e0f1f7] bg-[#f8fcff] px-4 py-3 font-medium text-[#0a6787] outline-none focus:border-[#38bdf8]" />
+                    </div>
+                    <div>
+                      <label htmlFor="prazo-garantia-peca" className="mb-1 block text-xs font-black uppercase text-[#73a8bd]">Prazo da garantia (dias) *</label>
+                      <input id="prazo-garantia-peca" type="number" min="1" max="1095" required value={formVenda.prazo_garantia_dias} onChange={(event) => setFormVenda({ ...formVenda, prazo_garantia_dias: event.target.value })} className="w-full rounded-xl border border-[#e0f1f7] bg-[#f8fcff] px-4 py-3 font-bold text-[#0a6787] outline-none focus:border-[#38bdf8]" />
+                    </div>
+                    <div className="md:col-span-2">
+                      <label htmlFor="observacoes-garantia-peca" className="mb-1 block text-xs font-black uppercase text-[#73a8bd]">Observação da venda</label>
+                      <textarea id="observacoes-garantia-peca" rows={3} value={formVenda.observacoes} onChange={(event) => setFormVenda({ ...formVenda, observacoes: event.target.value })} placeholder="Ex.: Produto testado antes da entrega; observações combinadas com o cliente." className="w-full resize-y rounded-xl border border-[#e0f1f7] bg-[#f8fcff] px-4 py-3 font-medium text-[#0a6787] outline-none focus:border-[#38bdf8]" />
+                    </div>
+                  </div>
+                )}
+
+                <div className="mt-8 flex flex-col-reverse gap-3 border-t border-[#e0f1f7] pt-6 sm:flex-row sm:justify-end">
+                  <button type="button" onClick={fecharModalVenda} disabled={isSalvandoVenda} className="rounded-xl px-5 py-3 font-bold text-gray-500 hover:bg-gray-100 disabled:opacity-50">Cancelar</button>
+                  <button type="submit" disabled={isSalvandoVenda} className="rounded-xl bg-emerald-500 px-7 py-3 font-black text-white shadow-lg hover:bg-emerald-600 disabled:opacity-50">
+                    {isSalvandoVenda ? 'Registrando...' : formVenda.emitir_garantia ? 'Registrar e preparar garantia' : 'Registrar venda'}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
+
+      {garantiaParaImpressao && (
+        <GarantiaPecaVendaPrint
+          garantia={garantiaParaImpressao.garantia}
+          peca={garantiaParaImpressao.peca}
+          formato={garantiaParaImpressao.formato}
+        />
       )}
     </div>
   );
