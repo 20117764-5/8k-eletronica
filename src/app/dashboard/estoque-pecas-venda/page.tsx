@@ -7,6 +7,7 @@ import {
   type FormatoImpressaoGarantia,
   type GarantiaPecaVenda,
 } from '@/components/GarantiaPecaVendaPrint';
+import { enviarCupomDiretoParaElgin } from '@/lib/elginPrint';
 
 type CondicaoPeca = 'Nova' | 'Usada';
 type EstadoPeca = 'Boa' | 'Ruim';
@@ -117,6 +118,11 @@ function formatarDataHora(valor: string | null) {
     : data.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
 }
 
+function formatarMoeda(valor: number | null) {
+  if (valor === null) return 'Não informado';
+  return valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+}
+
 function mensagemDoErro(error: unknown) {
   if (error && typeof error === 'object' && 'message' in error) {
     return String(error.message);
@@ -184,6 +190,7 @@ export default function EstoquePecasVendaPage() {
   const [isSalvandoVenda, setIsSalvandoVenda] = useState(false);
   const [garantiaConcluida, setGarantiaConcluida] = useState<GarantiaSelecionada | null>(null);
   const [garantiaParaImpressao, setGarantiaParaImpressao] = useState<ImpressaoGarantia | null>(null);
+  const [imprimindoElgin, setImprimindoElgin] = useState(false);
 
   async function carregarPecas() {
     setIsLoading(true);
@@ -434,7 +441,42 @@ export default function EstoquePecasVendaPage() {
     }
   }
 
-  function imprimirGarantia(selecao: GarantiaSelecionada, formato: FormatoImpressaoGarantia) {
+  async function imprimirGarantia(selecao: GarantiaSelecionada, formato: FormatoImpressaoGarantia) {
+    if (formato === 'termica') {
+      setImprimindoElgin(true);
+      try {
+        const { garantia, peca } = selecao;
+        await enviarCupomDiretoParaElgin({
+          titulo: 'Certificado de garantia',
+          referencia: `Garantia #${garantia.id} · Emitida em ${formatarDataHora(garantia.data_venda)}`,
+          cliente: garantia.cliente_nome,
+          telefone: garantia.cliente_telefone || undefined,
+          produto: garantia.produto_nome || peca.nome_peca,
+          dadosProduto: [
+            { titulo: 'Marca / modelo', valor: `${garantia.produto_marca || peca.marca} / ${garantia.produto_modelo || peca.modelo}` },
+            { titulo: 'Versão', valor: garantia.produto_versao || peca.versao || 'Não informada' },
+            { titulo: 'Código', valor: garantia.produto_codigo || peca.codigo || 'Não informado' },
+            { titulo: 'Condição / estado', valor: `${garantia.produto_condicao || peca.condicao} / ${garantia.produto_estado || peca.estado || 'Não informado'}` },
+          ],
+          dadosVenda: [
+            { titulo: 'Valor da venda', valor: formatarMoeda(garantia.valor_venda), destaque: true },
+            { titulo: 'Data da venda', valor: formatarDataHora(garantia.data_venda) },
+          ],
+          garantia: `Garantia 8K · ${garantia.prazo_garantia_dias} dias`,
+          validade: formatarData(new Date(new Date(garantia.data_venda).setDate(new Date(garantia.data_venda).getDate() + garantia.prazo_garantia_dias)).toISOString()),
+          observacao: garantia.observacoes || undefined,
+        });
+        setAviso(`Cupom da garantia #${garantia.id} enviado diretamente para a Elgin i7.`);
+        fecharModalVenda();
+        return;
+      } catch (error) {
+        console.warn('Impressão direta da Elgin indisponível; abrindo impressão padrão.', error);
+        setAviso('O serviço de impressão direta não está ligado. A impressão padrão será aberta como alternativa.');
+      } finally {
+        setImprimindoElgin(false);
+      }
+    }
+
     setGarantiaParaImpressao({ ...selecao, formato });
   }
 
@@ -784,10 +826,11 @@ export default function EstoquePecasVendaPage() {
                   <button
                     type="button"
                     onClick={() => imprimirGarantia(garantiaConcluida, 'termica')}
-                    className="rounded-2xl bg-[#0a6787] p-5 text-left text-white shadow-lg transition-colors hover:bg-[#08526c]"
+                    disabled={imprimindoElgin}
+                    className="rounded-2xl bg-[#0a6787] p-5 text-left text-white shadow-lg transition-colors hover:bg-[#08526c] disabled:cursor-not-allowed disabled:opacity-60"
                   >
-                    <span className="block text-base font-black">Imprimir na Elgin 80 mm</span>
-                    <span className="mt-1 block text-sm font-medium text-[#d8f3fc]">Certificado compacto para bobina térmica.</span>
+                    <span className="block text-base font-black">{imprimindoElgin ? 'Enviando para a Elgin...' : 'Imprimir direto na Elgin 80 mm'}</span>
+                    <span className="mt-1 block text-sm font-medium text-[#d8f3fc]">Cupom personalizado enviado sem PDF.</span>
                   </button>
                   <button
                     type="button"
@@ -800,7 +843,7 @@ export default function EstoquePecasVendaPage() {
                 </div>
 
                 <p className="mt-5 text-sm font-medium text-gray-500">
-                  A janela de impressão abrirá em seguida. Nela, selecione a impressora Elgin i7 para a bobina de 80 mm ou a impressora comum para a folha A4.
+                  Com o serviço local da Elgin ligado, o cupom de 80 mm é enviado direto para a impressora. A folha A4 continua abrindo a janela de impressão comum.
                 </p>
 
                 <div className="mt-8 flex justify-end border-t border-[#e0f1f7] pt-6">

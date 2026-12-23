@@ -8,6 +8,7 @@ import {
   type ProdutoGarantiaEstoqueTermica,
   type VendaGarantiaEstoqueTermica,
 } from '@/components/GarantiaEstoqueTermicaPrint';
+import { enviarCupomDiretoParaElgin } from '@/lib/elginPrint';
 import * as pdfMakeModule from 'pdfmake/build/pdfmake';
 import * as pdfFontsModule from 'pdfmake/build/vfs_fonts';
 import { TDocumentDefinitions } from 'pdfmake/interfaces';
@@ -72,6 +73,13 @@ function formatarData(data: string | Date) {
   return new Date(data).toLocaleDateString('pt-BR');
 }
 
+function formatarDataHora(data: string) {
+  return new Date(data).toLocaleString('pt-BR', {
+    dateStyle: 'short',
+    timeStyle: 'short',
+  });
+}
+
 function calcularDataGarantia(dataVenda: string) {
   const data = new Date(dataVenda);
   data.setDate(data.getDate() + 90);
@@ -108,6 +116,15 @@ function nomeClienteVenda(venda: VendaGarantiaEstoque) {
 
 function telefoneClienteVenda(venda: VendaGarantiaEstoque) {
   return venda.cliente_telefone?.trim() || extrairCampoObservacao(venda.observacoes, 'Telefone garantia') || '';
+}
+
+function observacaoDaVenda(venda: VendaGarantiaEstoque) {
+  if (!venda.observacoes) return '';
+  return venda.observacoes
+    .split('|')
+    .map((parte) => parte.trim())
+    .filter((parte) => !/^cliente garantia:/i.test(parte) && !/^telefone garantia:/i.test(parte))
+    .join(' | ');
 }
 
 function getAnos(vendas: VendaGarantiaEstoque[]) {
@@ -288,6 +305,7 @@ export default function GarantiaEstoquePage() {
   const [anoFiltro, setAnoFiltro] = useState(hoje.getFullYear());
   const [produtosPorId, setProdutosPorId] = useState<Record<number, ProdutoGarantiaEstoque>>({});
   const [reimprimindoId, setReimprimindoId] = useState<number | null>(null);
+  const [avisoImpressao, setAvisoImpressao] = useState('');
   const [vendaParaImpressao, setVendaParaImpressao] = useState<VendaGarantiaEstoque | null>(null);
   const [impressaoTermica, setImpressaoTermica] = useState<{
     venda: VendaGarantiaEstoque;
@@ -420,12 +438,48 @@ export default function GarantiaEstoquePage() {
     }
   };
 
-  const handleImprimirTermica = (venda: VendaGarantiaEstoque) => {
-    setImpressaoTermica({
-      venda,
-      produto: venda.estoque_id ? produtosPorId[venda.estoque_id] : undefined,
-    });
-    setVendaParaImpressao(null);
+  const handleImprimirTermica = async (venda: VendaGarantiaEstoque) => {
+    const produto = venda.estoque_id ? produtosPorId[venda.estoque_id] : undefined;
+    const quantidade = venda.quantidade || 1;
+    const desconto = Number(venda.desconto || 0);
+    const valorUnitario = Number(venda.valor_unitario ?? produto?.valor_venda ?? 0);
+    const subtotal = valorUnitario * quantidade;
+    const total = Number(venda.valor_total || Math.max(subtotal - desconto, 0));
+
+    setReimprimindoId(venda.id);
+    setAvisoImpressao('');
+    try {
+      await enviarCupomDiretoParaElgin({
+        titulo: 'Certificado de garantia',
+        referencia: `Venda #${venda.id} · Reimpressão`,
+        cliente: nomeClienteVenda(venda),
+        telefone: telefoneClienteVenda(venda) || undefined,
+        produto: venda.produto_nome || produto?.nome || 'Produto não informado',
+        dadosProduto: [
+          { titulo: 'SKU', valor: produto?.codigo_sku || 'Não informado' },
+          { titulo: 'Marca / modelo', valor: `${produto?.marca || 'Sem marca'} / ${produto?.modelo_compativel || 'Sem modelo'}` },
+          { titulo: 'Condição', valor: produto?.condicao || 'Não informada' },
+        ],
+        dadosVenda: [
+          { titulo: 'Quantidade', valor: String(quantidade) },
+          { titulo: 'Valor vendido', valor: formatarMoeda(total), destaque: true },
+          { titulo: 'Pagamento', valor: venda.forma_pagamento || 'Não informado' },
+          { titulo: 'Data da venda', valor: formatarDataHora(venda.data_venda) },
+        ],
+        garantia: 'Garantia 8K · 90 dias',
+        validade: formatarData(calcularDataGarantia(venda.data_venda)),
+        observacao: observacaoDaVenda(venda) || undefined,
+      });
+      setVendaParaImpressao(null);
+      setAvisoImpressao(`Cupom da venda #${venda.id} enviado diretamente para a Elgin i7.`);
+    } catch (error) {
+      console.warn('Impressão direta da Elgin indisponível; abrindo impressão padrão.', error);
+      setVendaParaImpressao(null);
+      setAvisoImpressao('O serviço de impressão direta não está ligado. A impressão padrão será aberta como alternativa.');
+      setImpressaoTermica({ venda, produto });
+    } finally {
+      setReimprimindoId(null);
+    }
   };
 
   return (
@@ -511,6 +565,11 @@ export default function GarantiaEstoquePage() {
         {erro && (
           <div className="mb-4 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm font-bold text-red-600">
             {erro}
+          </div>
+        )}
+        {avisoImpressao && (
+          <div role="status" className="mb-4 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm font-bold text-emerald-700">
+            {avisoImpressao}
           </div>
         )}
 
@@ -636,8 +695,8 @@ export default function GarantiaEstoquePage() {
                   disabled={reimprimindoId === vendaParaImpressao.id}
                   className="rounded-2xl bg-[#0a6787] p-5 text-left text-white shadow-lg transition-colors hover:bg-[#08526c] disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  <span className="block text-base font-black">Elgin 80 mm</span>
-                  <span className="mt-1 block text-sm font-medium text-[#d8f3fc]">Certificado compacto para bobina térmica.</span>
+                  <span className="block text-base font-black">{reimprimindoId === vendaParaImpressao.id ? 'Enviando para a Elgin...' : 'Imprimir direto na Elgin 80 mm'}</span>
+                  <span className="mt-1 block text-sm font-medium text-[#d8f3fc]">Cupom personalizado enviado sem PDF.</span>
                 </button>
                 <button
                   type="button"
@@ -654,7 +713,7 @@ export default function GarantiaEstoquePage() {
               </div>
 
               <p className="mt-5 text-sm font-medium text-gray-500">
-                Na janela de impressão, selecione a Elgin i7 para a bobina de 80 mm ou sua impressora comum para o certificado A4.
+                Com o serviço local da Elgin ligado, o cupom de 80 mm é enviado direto para a impressora. A folha A4 continua abrindo a janela de impressão comum.
               </p>
 
               <div className="mt-7 flex justify-end border-t border-[#e0f1f7] pt-5">
