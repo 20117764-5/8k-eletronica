@@ -3,40 +3,23 @@
 import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { buildPdfHeader, getPdfBrandImage } from '@/lib/pdfBranding';
+import {
+  GarantiaEstoqueTermicaPrint,
+  type ProdutoGarantiaEstoqueTermica,
+  type VendaGarantiaEstoqueTermica,
+} from '@/components/GarantiaEstoqueTermicaPrint';
 import * as pdfMakeModule from 'pdfmake/build/pdfmake';
 import * as pdfFontsModule from 'pdfmake/build/vfs_fonts';
 import { TDocumentDefinitions } from 'pdfmake/interfaces';
 
 type StatusGarantia = 'Todos' | 'Vigente' | 'Vencendo' | 'Vencida';
 
-interface VendaGarantiaEstoque {
-  id: number;
-  estoque_id: number | null;
-  produto_nome: string | null;
-  quantidade: number;
-  valor_unitario: number | null;
-  desconto: number | null;
-  valor_total: number;
-  forma_pagamento: string | null;
-  data_venda: string;
-  observacoes: string | null;
+interface VendaGarantiaEstoque extends VendaGarantiaEstoqueTermica {
   cliente_nome?: string | null;
   cliente_telefone?: string | null;
 }
 
-interface ProdutoGarantiaEstoque {
-  id: number;
-  codigo_sku: string | null;
-  nome: string | null;
-  categoria: string | null;
-  tipo_aparelho?: string | null;
-  subcategoria?: string | null;
-  marca: string | null;
-  modelo_compativel: string | null;
-  valor_venda: number | null;
-  condicao: string | null;
-  observacoes?: string | null;
-}
+type ProdutoGarantiaEstoque = ProdutoGarantiaEstoqueTermica;
 
 interface PdfMakeType {
   vfs: Record<string, string>;
@@ -305,6 +288,11 @@ export default function GarantiaEstoquePage() {
   const [anoFiltro, setAnoFiltro] = useState(hoje.getFullYear());
   const [produtosPorId, setProdutosPorId] = useState<Record<number, ProdutoGarantiaEstoque>>({});
   const [reimprimindoId, setReimprimindoId] = useState<number | null>(null);
+  const [vendaParaImpressao, setVendaParaImpressao] = useState<VendaGarantiaEstoque | null>(null);
+  const [impressaoTermica, setImpressaoTermica] = useState<{
+    venda: VendaGarantiaEstoque;
+    produto?: ProdutoGarantiaEstoque;
+  } | null>(null);
 
   useEffect(() => {
     async function carregarVendas() {
@@ -372,6 +360,19 @@ export default function GarantiaEstoquePage() {
     carregarVendas();
   }, []);
 
+  useEffect(() => {
+    if (!impressaoTermica) return;
+
+    const temporizador = window.setTimeout(() => window.print(), 180);
+    const finalizarImpressao = () => setImpressaoTermica(null);
+    window.addEventListener('afterprint', finalizarImpressao, { once: true });
+
+    return () => {
+      window.clearTimeout(temporizador);
+      window.removeEventListener('afterprint', finalizarImpressao);
+    };
+  }, [impressaoTermica]);
+
   const anosDisponiveis = useMemo(() => getAnos(vendas), [vendas]);
 
   const vendasFiltradas = useMemo(() => {
@@ -403,7 +404,7 @@ export default function GarantiaEstoquePage() {
   const garantiasVencidas = vendasFiltradas.filter((venda) => statusGarantia(venda.data_venda) === 'Vencida').length;
   const valorTotalPeriodo = vendasFiltradas.reduce((total, venda) => total + venda.valor_total, 0);
 
-  const handleReimprimirGarantia = async (venda: VendaGarantiaEstoque) => {
+  const handleImprimirA4 = async (venda: VendaGarantiaEstoque) => {
     setReimprimindoId(venda.id);
 
     try {
@@ -417,6 +418,14 @@ export default function GarantiaEstoquePage() {
     } finally {
       setReimprimindoId(null);
     }
+  };
+
+  const handleImprimirTermica = (venda: VendaGarantiaEstoque) => {
+    setImpressaoTermica({
+      venda,
+      produto: venda.estoque_id ? produtosPorId[venda.estoque_id] : undefined,
+    });
+    setVendaParaImpressao(null);
   };
 
   return (
@@ -575,7 +584,7 @@ export default function GarantiaEstoquePage() {
                       <td className="px-5 py-4 text-right">
                         <button
                           type="button"
-                          onClick={() => handleReimprimirGarantia(venda)}
+                          onClick={() => setVendaParaImpressao(venda)}
                           disabled={reimprimindoId === venda.id}
                           className="inline-flex items-center justify-center rounded-xl bg-[#f4c400] px-4 py-2 text-xs font-black text-[#0a0a0a] shadow-sm transition-all hover:bg-[#ffd84d] disabled:cursor-not-allowed disabled:opacity-60"
                         >
@@ -590,6 +599,80 @@ export default function GarantiaEstoquePage() {
           </table>
         </div>
       </div>
+
+      {vendaParaImpressao && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0a6787]/80 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-xl overflow-hidden rounded-3xl bg-white shadow-2xl">
+            <div className="flex items-start justify-between gap-4 bg-[#0a6787] p-6 text-white">
+              <div className="min-w-0">
+                <h3 className="text-xl font-black">Escolher impressão da garantia</h3>
+                <p className="mt-1 text-sm font-medium text-[#a3d8e8]">
+                  Venda #{vendaParaImpressao.id} · {vendaParaImpressao.produto_nome || produtosPorId[vendaParaImpressao.estoque_id || 0]?.nome || 'Produto vendido'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setVendaParaImpressao(null)}
+                disabled={reimprimindoId === vendaParaImpressao.id}
+                className="h-10 w-10 shrink-0 rounded-full bg-white/10 text-xl font-black hover:bg-white/20 disabled:opacity-50"
+                aria-label="Fechar"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="p-6 md:p-8">
+              <div className="rounded-2xl border border-[#e0f1f7] bg-[#f8fcff] p-4 text-sm">
+                <p className="font-black text-[#0a6787]">Cliente: {nomeClienteVenda(vendaParaImpressao)}</p>
+                <p className="mt-1 font-medium text-gray-600">
+                  Garantia válida até {formatarData(calcularDataGarantia(vendaParaImpressao.data_venda))}.
+                </p>
+              </div>
+
+              <div className="mt-6 grid gap-4 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => handleImprimirTermica(vendaParaImpressao)}
+                  disabled={reimprimindoId === vendaParaImpressao.id}
+                  className="rounded-2xl bg-[#0a6787] p-5 text-left text-white shadow-lg transition-colors hover:bg-[#08526c] disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <span className="block text-base font-black">Elgin 80 mm</span>
+                  <span className="mt-1 block text-sm font-medium text-[#d8f3fc]">Certificado compacto para bobina térmica.</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await handleImprimirA4(vendaParaImpressao);
+                    setVendaParaImpressao(null);
+                  }}
+                  disabled={reimprimindoId === vendaParaImpressao.id}
+                  className="rounded-2xl border border-[#d8a900] bg-[#f4c400] p-5 text-left text-[#0a0a0a] shadow-lg transition-colors hover:bg-[#ffd84d] disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <span className="block text-base font-black">Folha A4</span>
+                  <span className="mt-1 block text-sm font-medium text-[#514b35]">Certificado completo para impressora comum.</span>
+                </button>
+              </div>
+
+              <p className="mt-5 text-sm font-medium text-gray-500">
+                Na janela de impressão, selecione a Elgin i7 para a bobina de 80 mm ou sua impressora comum para o certificado A4.
+              </p>
+
+              <div className="mt-7 flex justify-end border-t border-[#e0f1f7] pt-5">
+                <button type="button" onClick={() => setVendaParaImpressao(null)} disabled={reimprimindoId === vendaParaImpressao.id} className="rounded-xl px-5 py-3 font-bold text-gray-500 hover:bg-gray-100 disabled:opacity-50">Cancelar</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {impressaoTermica && (
+        <GarantiaEstoqueTermicaPrint
+          venda={impressaoTermica.venda}
+          produto={impressaoTermica.produto}
+          clienteNome={nomeClienteVenda(impressaoTermica.venda)}
+          clienteTelefone={telefoneClienteVenda(impressaoTermica.venda)}
+        />
+      )}
     </div>
   );
 }
