@@ -238,7 +238,7 @@ export default function EstoquePecasVendaPage() {
   useEffect(() => {
     if (!garantiaParaImpressao) return;
 
-    const temporizador = window.setTimeout(() => window.print(), 180);
+    const temporizador = window.setTimeout(() => window.print(), 420);
     const finalizarImpressao = () => setGarantiaParaImpressao(null);
     window.addEventListener('afterprint', finalizarImpressao, { once: true });
 

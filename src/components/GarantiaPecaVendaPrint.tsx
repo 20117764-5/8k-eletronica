@@ -1,3 +1,5 @@
+import Image from 'next/image';
+
 export type FormatoImpressaoGarantia = 'termica' | 'a4';
 
 export interface DadosPecaGarantia {
@@ -10,7 +12,6 @@ export interface DadosPecaGarantia {
   condicao: string;
   estado: string | null;
 }
-
 export interface GarantiaPecaVenda {
   id: number;
   peca_venda_id: number;
@@ -29,7 +30,6 @@ export interface GarantiaPecaVenda {
   valor_venda: number | null;
   observacoes: string | null;
 }
-
 interface GarantiaPecaVendaPrintProps {
   garantia: GarantiaPecaVenda;
   peca: DadosPecaGarantia;
@@ -101,42 +101,55 @@ export function GarantiaPecaVendaPrint({ garantia, peca, formato }: GarantiaPeca
 
       <section className={`garantia-peca-impressao ${termica ? 'garantia-peca-termica' : 'garantia-peca-a4'}`}>
         {termica ? (
-          <div style={{ width: '80mm', boxSizing: 'border-box', padding: '4mm 4mm 5mm', fontFamily: 'Arial, sans-serif', fontSize: '10px', lineHeight: 1.35 }}>
-            <header style={{ borderBottom: '1px dashed #111111', paddingBottom: '3mm', textAlign: 'center' }}>
-              <div style={{ fontSize: '16px', fontWeight: 900, letterSpacing: '0.05em' }}>8K ELETRÔNICA</div>
-              <div style={{ fontSize: '9px', fontWeight: 700 }}>ASSISTÊNCIA TÉCNICA</div>
-              <div style={{ marginTop: '1mm', fontSize: '8px' }}>CNPJ 68.753.232/0001-54</div>
+          <div style={{ width: '80mm', boxSizing: 'border-box', padding: '3.5mm 4mm 5mm', fontFamily: 'Arial, sans-serif', fontSize: '10px', lineHeight: 1.35 }}>
+            <header style={{ display: 'flex', alignItems: 'center', gap: '3mm', borderBottom: '2px solid #111111', paddingBottom: '3mm' }}>
+              <Image src="/logo.png" alt="8K Eletrônica" width={64} height={64} priority unoptimized style={{ width: '16mm', height: '16mm', flex: '0 0 auto', objectFit: 'contain', filter: 'grayscale(1) contrast(1.8) brightness(1.45)' }} />
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: '15px', fontWeight: 900, letterSpacing: '0.02em' }}>8K ELETRÔNICA</div>
+                <div style={{ fontSize: '7.5px', fontWeight: 700, letterSpacing: '0.06em' }}>ASSISTÊNCIA TÉCNICA ESPECIALIZADA</div>
+                <div style={{ marginTop: '0.8mm', fontSize: '7px' }}>CNPJ 68.753.232/0001-54</div>
+              </div>
             </header>
 
-            <div style={{ padding: '3mm 0', textAlign: 'center' }}>
-              <div style={{ fontSize: '13px', fontWeight: 900 }}>CERTIFICADO DE GARANTIA</div>
-              <div style={{ marginTop: '1mm', fontSize: '8px' }}>GARANTIA #{garantia.id} · EMITIDA EM {formatarDataHora(garantia.data_venda)}</div>
+            <div style={{ margin: '3mm 0', border: '1.5px solid #111111', padding: '2.5mm', textAlign: 'center' }}>
+              <div style={{ fontSize: '12px', fontWeight: 900, letterSpacing: '0.04em' }}>CERTIFICADO DE GARANTIA</div>
+              <div style={{ marginTop: '1mm', borderTop: '1px solid #111111', paddingTop: '1mm', fontSize: '7.5px', fontWeight: 700 }}>GARANTIA #{garantia.id} · EMITIDA EM {formatarDataHora(garantia.data_venda)}</div>
             </div>
 
-            <div style={{ borderTop: '1px dashed #111111', borderBottom: '1px dashed #111111', padding: '3mm 0' }}>
-              <LinhaTermica titulo="CLIENTE" valor={garantia.cliente_nome} />
+            <section style={{ borderTop: '1px solid #111111', paddingTop: '2.5mm' }}>
+              <div style={{ marginBottom: '1.5mm', fontSize: '7px', fontWeight: 900, letterSpacing: '0.08em' }}>DADOS DO CLIENTE</div>
+              <LinhaTermica titulo="NOME" valor={garantia.cliente_nome} forte />
               {garantia.cliente_telefone && <LinhaTermica titulo="TELEFONE" valor={garantia.cliente_telefone} />}
               {garantia.cliente_cpf && <LinhaTermica titulo="CPF" valor={garantia.cliente_cpf} />}
-              <LinhaTermica titulo="PRODUTO" valor={produto.nome} forte />
+            </section>
+
+            <section style={{ marginTop: '3mm', border: '1.5px solid #111111', padding: '2.5mm' }}>
+              <div style={{ marginBottom: '1.5mm', fontSize: '7px', fontWeight: 900, letterSpacing: '0.08em' }}>PRODUTO GARANTIDO</div>
+              <div style={{ marginBottom: '2mm', fontSize: '11px', fontWeight: 900, lineHeight: 1.18 }}>{produto.nome}</div>
               <LinhaTermica titulo="MARCA / MODELO" valor={`${valorOuNaoInformado(produto.marca)} / ${valorOuNaoInformado(produto.modelo)}`} />
               <LinhaTermica titulo="VERSÃO" valor={valorOuNaoInformado(produto.versao)} />
               <LinhaTermica titulo="CÓDIGO" valor={valorOuNaoInformado(produto.codigo)} />
               <LinhaTermica titulo="CONDIÇÃO / ESTADO" valor={`${valorOuNaoInformado(produto.condicao)} / ${valorOuNaoInformado(produto.estado)}`} />
-              <LinhaTermica titulo="VALOR DA VENDA" valor={formatarMoeda(garantia.valor_venda)} />
+            </section>
+
+            <section style={{ marginTop: '3mm', borderTop: '1px solid #111111', borderBottom: '1px solid #111111', padding: '2.5mm 0' }}>
+              <LinhaTermica titulo="VALOR DA VENDA" valor={formatarMoeda(garantia.valor_venda)} forte />
+              <LinhaTermica titulo="DATA DA VENDA" valor={formatarDataHora(garantia.data_venda)} />
+            </section>
+
+            <div style={{ margin: '3mm 0', border: '2px double #111111', padding: '2.5mm', textAlign: 'center' }}>
+              <div style={{ fontSize: '11px', fontWeight: 900, letterSpacing: '0.03em' }}>GARANTIA 8K · {garantia.prazo_garantia_dias} DIAS</div>
+              <div style={{ marginTop: '1mm', borderTop: '1px solid #111111', paddingTop: '1mm', fontSize: '10px', fontWeight: 900 }}>VÁLIDA ATÉ {formatarData(fimGarantia)}</div>
             </div>
 
-            <div style={{ margin: '3mm 0', border: '1px solid #111111', padding: '2.5mm', textAlign: 'center' }}>
-              <div style={{ fontSize: '11px', fontWeight: 900 }}>GARANTIA DE {garantia.prazo_garantia_dias} DIAS</div>
-              <div style={{ marginTop: '1mm', fontWeight: 700 }}>Válida até {formatarData(fimGarantia)}</div>
-            </div>
+            {garantia.observacoes && <div style={{ marginBottom: '3mm', border: '1px solid #111111', padding: '2mm', fontSize: '8px' }}><strong>OBSERVAÇÃO:</strong> {garantia.observacoes}</div>}
 
-            {garantia.observacoes && <div style={{ marginBottom: '3mm', fontSize: '8px' }}><strong>OBSERVAÇÃO:</strong> {garantia.observacoes}</div>}
-
-            <div style={{ borderTop: '1px dashed #111111', paddingTop: '3mm', fontSize: '8px', textAlign: 'justify' }}>
-              <strong>TERMOS:</strong> A garantia cobre defeito técnico do produto vendido, confirmado em avaliação. Não cobre mau uso, queda, quebra, líquido, oxidação, queima, instalação inadequada, incompatibilidade de modelo informada incorretamente, violação ou reparo por terceiros. Apresente este certificado e o produto para análise.
+            <div style={{ borderTop: '1px dashed #111111', paddingTop: '3mm', fontSize: '7.5px', textAlign: 'justify' }}>
+              <strong>TERMOS DA GARANTIA:</strong> Cobre defeito técnico do produto vendido, confirmado em avaliação. Não cobre mau uso, queda, quebra, líquido, oxidação, queima, instalação inadequada, incompatibilidade de modelo, violação ou reparo por terceiros. Apresente este certificado e o produto para análise.
             </div>
-            <footer style={{ marginTop: '4mm', borderTop: '1px dashed #111111', paddingTop: '3mm', textAlign: 'center', fontSize: '8px', fontWeight: 700 }}>
-              Guarde este comprovante. Obrigado pela preferência!
+            <footer style={{ marginTop: '4mm', borderTop: '2px solid #111111', paddingTop: '3mm', textAlign: 'center' }}>
+              <div style={{ fontSize: '9px', fontWeight: 900 }}>8K ELETRÔNICA · GARANTIA COM CONFIANÇA</div>
+              <div style={{ marginTop: '1mm', fontSize: '7.5px', fontWeight: 700 }}>Guarde este comprovante. Obrigado pela preferência!</div>
             </footer>
           </div>
         ) : (
@@ -211,7 +224,6 @@ function LinhaTermica({ titulo, valor, forte = false }: { titulo: string; valor:
     </div>
   );
 }
-
 function BlocoA4({ titulo, children }: { titulo: string; children: React.ReactNode }) {
   return (
     <section style={{ border: '1px solid #cfe5ee', borderRadius: '8px', overflow: 'hidden' }}>
